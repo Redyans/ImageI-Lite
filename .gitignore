@@ -1,0 +1,6 @@
+/target/
+/release-staging/
+/dist/*.exe
+*.tmp
+ImageI-Lite.settings.json
+ImageI-Lite.settings.json.corrupt-*
