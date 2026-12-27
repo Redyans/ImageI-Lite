@@ -270,7 +270,7 @@ impl ImageApp {
         self.slots.len() > 1
     }
 
-    fn thumbnail_strip_visible(&self) -> bool {
+    fn thumbnail_strip_enabled(&self) -> bool {
         self.settings.thumbnail_strip && !self.comparing() && self.files.len() > 1
     }
     fn active(&self) -> &Slot {
@@ -415,13 +415,19 @@ impl ImageApp {
         self.prefetch(direction);
     }
 
-    fn clear_thumbnails(&mut self) {
+    fn hide_thumbnails(&mut self) {
+        // Hover is transient. Stop work outside the visible window, but keep
+        // the bounded textures warm for the next pointer entry.
         for (_, id) in self.thumbnail_requests.drain() {
             self.loader.cancel(id);
         }
         self.thumbnail_center = None;
         self.thumbnail_window.clear();
         self.thumbnail_failures.clear();
+    }
+
+    fn clear_thumbnails(&mut self) {
+        self.hide_thumbnails();
         self.thumbnail_textures.clear();
         self.thumbnail_texture_bytes = 0;
     }

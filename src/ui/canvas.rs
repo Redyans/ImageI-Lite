@@ -6,13 +6,13 @@ struct Cell {
     canvas: Rect,
 }
 
-fn workspace_regions(full: Rect, show_thumbnails: bool) -> (Rect, Rect, Rect) {
+fn workspace_regions(full: Rect) -> (Rect, Rect, Rect) {
     let status_height = 28.0;
-    let strip_height = if show_thumbnails { 88.0 } else { 0.0 };
+    let strip_height = 88.0;
     let status_top = full.bottom() - status_height;
-    let strip_top = status_top - strip_height;
+    let strip_top = (status_top - strip_height).max(full.top());
     (
-        Rect::from_min_max(full.min, pos2(full.right(), strip_top)),
+        Rect::from_min_max(full.min, pos2(full.right(), status_top)),
         Rect::from_min_max(pos2(full.left(), strip_top), pos2(full.right(), status_top)),
         Rect::from_min_max(pos2(full.left(), status_top), full.max),
     )
@@ -278,16 +278,36 @@ impl ImageApp {
         }
     }
 
+    fn thumbnail_hovered(&self, ui: &Ui, region: Rect) -> bool {
+        if !self.thumbnail_strip_enabled()
+            || self.drag.is_some()
+            || egui::Popup::is_any_open(ui.ctx())
+        {
+            return false;
+        }
+        let pointer = ui.input(|input| {
+            let pointer = &input.pointer;
+            if !input.focused
+                || (pointer.any_down()
+                    && !pointer.press_origin().is_some_and(|p| region.contains(p)))
+            {
+                return None;
+            }
+            pointer.hover_pos()
+        });
+        pointer
+            .is_some_and(|p| region.contains(p) && ui.ctx().layer_id_at(p) == Some(ui.layer_id()))
+    }
+
     pub(super) fn workspace(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
         let full = ui.max_rect();
-        let show_thumbnails = self.thumbnail_strip_visible();
-        let (area, mut strip, mut status) = workspace_regions(full, show_thumbnails);
+        let (base, strip, mut status) = workspace_regions(full);
+        let mut area = base;
         let mut cells = grid(area, self.slots.len(), self.layout);
         if self.compare_ui.mode != Mode::Grid && !self.pair_valid() {
             self.set_mode(Mode::Grid);
         }
-        let mut area = area;
         let mut overlay_height = 0.0;
         if self.compare_ui.mode != Mode::Grid {
             let head = Rect::from_min_size(area.min, vec2(area.width(), 32.));
@@ -319,8 +339,7 @@ impl ImageApp {
         };
         if !paths.is_empty() {
             self.drop_paths(paths, target);
-            let show_thumbnails = self.thumbnail_strip_visible();
-            (area, strip, status) = workspace_regions(full, show_thumbnails);
+            area = base;
             if self.compare_ui.mode != Mode::Grid {
                 area.min.y += overlay_height;
             }
@@ -336,7 +355,14 @@ impl ImageApp {
                 ];
             }
         }
-        self.pointer(ui, area, &cells);
+        // Painting, fit and pan always use the full canvas. Clip only input
+        // so the overlay cannot zoom, drag or sample the image underneath.
+        let show_strip = !hovering && self.thumbnail_hovered(ui, strip.union(status));
+        let mut input_area = area;
+        if show_strip {
+            input_area.max.y = strip.top() - 0.01;
+        }
+        self.pointer(ui, input_area, &cells);
         let toggle = if !self.comparing() && self.files.len() > 1 {
             let rect =
                 Rect::from_center_size(status.right_center() - vec2(20., 0.), vec2(32., 24.));
@@ -357,23 +383,23 @@ impl ImageApp {
             }
             self.status(p, status, cells[self.selected].canvas);
         }
-        if self.thumbnail_strip_visible() {
+        if show_strip {
             self.thumbnail_strip(ui, strip);
         } else {
-            self.sync_thumbnail_requests(&[]);
+            self.hide_thumbnails();
         }
         if self.picker {
             let p = ui.painter();
-            self.pick(&ctx, p, status, &cells);
+            self.pick(&ctx, p, status, &cells, input_area);
         }
         self.tiles.finish(&self.loader, &mut self.next_id);
         caption_drag(ui, status, "status");
         if let Some(rect) = toggle {
-            let shown = self.thumbnail_strip_visible();
-            let hint = if shown {
-                "收起缩略图栏"
+            let enabled = self.thumbnail_strip_enabled();
+            let hint = if enabled {
+                "关闭底部悬停预览"
             } else {
-                "展开缩略图栏"
+                "开启底部悬停预览"
             };
             let response = ui
                 .interact(rect, ui.id().with("toggle-thumbnails"), Sense::click())
@@ -395,7 +421,7 @@ impl ImageApp {
             };
             p.rect_filled(rect, 4, fill);
             let c = rect.center();
-            let dy = if shown { 2.5 } else { -2.5 };
+            let dy = if show_strip { 2.5 } else { -2.5 };
             p.add(egui::Shape::line(
                 vec![c + vec2(-5., -dy), c + vec2(0., dy), c + vec2(5., -dy)],
                 Stroke::new(
@@ -408,7 +434,7 @@ impl ImageApp {
                 ),
             ));
             if response.clicked() {
-                self.set_thumbnail_strip(!shown);
+                self.set_thumbnail_strip(!enabled);
                 ui.ctx().request_repaint();
             }
         }
@@ -715,12 +741,15 @@ impl ImageApp {
         }
     }
 
-    fn pick(&mut self, ctx: &Context, p: &Painter, bar: Rect, cells: &[Cell]) {
+    fn pick(&mut self, ctx: &Context, p: &Painter, bar: Rect, cells: &[Cell], input_area: Rect) {
         let mut message = "取色   ·   悬停查看原图像素，单击复制 HEX".to_owned();
         let mut color = None;
         let mut hover = None;
         if !egui::Popup::is_any_open(ctx) && !self.compare_ui.sliding {
-            if let Some(pos) = ctx.pointer_hover_pos() {
+            if let Some(pos) = ctx
+                .pointer_hover_pos()
+                .filter(|pos| input_area.contains(*pos))
+            {
                 if let Some(i) = self.side_at(ctx, cells, pos) {
                     let canvas = cells[i].canvas;
                     let view = self.screen_view(i);
@@ -1257,16 +1286,15 @@ mod tests {
     }
 
     #[test]
-    fn thumbnail_strip_keeps_status_and_canvas_regions_disjoint() {
+    fn thumbnail_strip_overlays_the_canvas_and_preserves_the_status_bar() {
         let full = Rect::from_min_size(Pos2::ZERO, vec2(1200., 700.));
-        let (canvas, strip, status) = workspace_regions(full, true);
-        assert_eq!(canvas.height(), 584.);
+        let (canvas, strip, status) = workspace_regions(full);
+        assert_eq!(canvas.height(), 672.);
         assert_eq!(strip.height(), 88.);
         assert_eq!(status.height(), 28.);
-        assert_eq!(canvas.bottom(), strip.top());
+        assert!(canvas.contains_rect(strip));
         assert_eq!(strip.bottom(), status.top());
-        let (_, hidden, _) = workspace_regions(full, false);
-        assert_eq!(hidden.height(), 0.);
+        assert_eq!(canvas.bottom(), status.top());
     }
 
     #[test]
@@ -1285,6 +1313,7 @@ mod tests {
             ] {
                 let mut input = RawInput {
                     screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+                    events: vec![Event::PointerMoved(pos2(size.x / 2., size.y - 14.))],
                     focused: true,
                     ..Default::default()
                 };
@@ -1310,6 +1339,68 @@ mod tests {
     }
 
     #[test]
+    fn thumbnail_hover_follows_bottom_and_status_and_hides_on_leave() {
+        let (ctx, mut app) = test_app(1);
+        app.files = vec!["a.png".into(), "b.png".into()];
+        app.current = Some(0);
+        app.slots[0].path = Some(app.files[0].clone());
+        let main = pos2(600., 375.);
+        let bottom = pos2(600., 786.);
+        let card = pos2(545., 730.);
+        frame(&ctx, &mut app, vec![Event::PointerMoved(main)]);
+        assert!(app.thumbnail_window.is_empty());
+        for pos in [bottom, card, pos2(600., 772.), bottom] {
+            frame(&ctx, &mut app, vec![Event::PointerMoved(pos)]);
+            assert_eq!(app.thumbnail_window.len(), 2);
+        }
+        app.thumbnail_center = Some(1);
+        frame(&ctx, &mut app, vec![Event::PointerMoved(main)]);
+        assert!(app.thumbnail_window.is_empty() && app.thumbnail_requests.is_empty());
+        assert!(app.thumbnail_center.is_none());
+        assert!(app.thumbnail_strip_enabled());
+        frame(&ctx, &mut app, vec![Event::PointerMoved(card)]);
+        assert_eq!(app.thumbnail_window.len(), 2);
+        frame(&ctx, &mut app, vec![Event::PointerGone]);
+        assert!(app.thumbnail_window.is_empty() && app.thumbnail_requests.is_empty());
+        app.settings.thumbnail_strip = false;
+        frame(&ctx, &mut app, vec![Event::PointerMoved(bottom)]);
+        assert!(app.thumbnail_window.is_empty());
+        app.settings.thumbnail_strip = true;
+        app.files.pop();
+        frame(&ctx, &mut app, vec![Event::PointerMoved(card)]);
+        assert!(app.thumbnail_window.is_empty());
+        app.reset_slots(2);
+        app.files = vec!["a.png".into(), "b.png".into()];
+        frame(&ctx, &mut app, vec![Event::PointerMoved(bottom)]);
+        assert!(app.thumbnail_window.is_empty());
+    }
+
+    #[test]
+    fn thumbnail_hover_never_interrupts_drag_or_picks_under_a_card() {
+        let (ctx, mut app) = test_app(1);
+        app.files = vec!["a.png".into(), "b.png".into()];
+        app.current = Some(0);
+        app.slots[0].path = Some(app.files[0].clone());
+        let center = pos2(600., 423.);
+        let card = pos2(545., 728.);
+        frame(&ctx, &mut app, vec![Event::PointerMoved(center)]);
+        frame(&ctx, &mut app, vec![button(center, true)]);
+        frame(&ctx, &mut app, vec![Event::PointerMoved(card)]);
+        assert!(app.thumbnail_window.is_empty());
+        assert!(app.drag.is_some());
+        frame(&ctx, &mut app, vec![button(card, false)]);
+        app.picker = true;
+        let view = app.active().view;
+        frame(&ctx, &mut app, vec![Event::PointerMoved(card)]);
+        assert_eq!(app.thumbnail_window.len(), 2);
+        frame(&ctx, &mut app, vec![button(card, true)]);
+        assert!(app.drag.is_none());
+        frame(&ctx, &mut app, vec![button(card, false)]);
+        assert!(app.copied.is_none() && app.pending_sample.is_none());
+        assert_eq!(app.active().view, view);
+    }
+
+    #[test]
     fn thumbnail_status_button_toggles_and_persists_without_window_drag() {
         let (ctx, mut app) = test_app(1);
         let path = std::env::temp_dir().join(format!(
@@ -1331,7 +1422,7 @@ mod tests {
                 .commands
                 .iter()
                 .any(|c| matches!(c, ViewportCommand::StartDrag)));
-            assert_eq!(app.thumbnail_strip_visible(), shown);
+            assert_eq!(app.thumbnail_strip_enabled(), shown);
             assert_eq!(
                 settings::Store::isolated(path.clone()).thumbnail_strip,
                 shown
@@ -1352,7 +1443,7 @@ mod tests {
         app.current = Some(0);
         app.slots[0].path = Some(app.files[0].clone());
         let before = app.active().view;
-        frame(&ctx, &mut app, vec![]);
+        frame(&ctx, &mut app, vec![Event::PointerMoved(pos2(600., 786.))]);
         assert_eq!(app.thumbnail_window.len(), 11);
         frame(
             &ctx,

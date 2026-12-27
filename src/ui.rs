@@ -474,7 +474,7 @@ impl ImageApp {
                             let mut thumbnails = self.settings.thumbnail_strip;
                             if ui
                                 .checkbox(&mut thumbnails, "缩略图栏")
-                                .on_hover_text("单图浏览时显示缩略图，对比模式自动隐藏")
+                                .on_hover_text("单图浏览时，将鼠标移到底部显示缩略图，移开自动隐藏")
                                 .changed()
                             {
                                 self.set_thumbnail_strip(thumbnails);

@@ -382,7 +382,7 @@ fn folder_thumbnail_jobs_are_lazy_bounded_and_hidden_in_comparison() {
     let mut app = ImageApp::new(&ctx, vec![]);
     app.open(files.0.clone(), true);
     settle(&mut app, &ctx);
-    assert!(app.thumbnail_strip_visible());
+    assert!(app.thumbnail_strip_enabled());
 
     let visible: Vec<_> = (0..app.files.len()).collect();
     app.sync_thumbnail_requests(&visible);
@@ -407,12 +407,12 @@ fn folder_thumbnail_jobs_are_lazy_bounded_and_hidden_in_comparison() {
     settle(&mut app, &ctx);
     assert_eq!(app.current, Some(2));
     app.compare(vec![files.file(1), files.file(2)]);
-    assert!(!app.thumbnail_strip_visible());
+    assert!(!app.thumbnail_strip_enabled());
     assert!(app.thumbnail_requests.is_empty());
     assert!(app.thumbnail_textures.is_empty());
     app.open(files.file(1), false);
     settle(&mut app, &ctx);
-    assert!(app.thumbnail_strip_visible());
+    assert!(app.thumbnail_strip_enabled());
 }
 
 #[test]
@@ -432,6 +432,8 @@ fn thumbnail_large_folder_limits_jobs_and_discards_obsolete_results() {
                     egui::Pos2::ZERO,
                     egui::vec2(1440., 800.),
                 )),
+                focused: true,
+                events: vec![egui::Event::PointerMoved(egui::pos2(720., 786.))],
                 ..Default::default()
             },
             |ctx| app.render(ctx),
