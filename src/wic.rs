@@ -143,6 +143,20 @@ pub fn open(
     )))
 }
 
+pub fn thumbnail(
+    path: &Path,
+    max_side: usize,
+    cancel: &AtomicBool,
+) -> Result<Option<RgbaImage>, String> {
+    check(cancel)?;
+    let Some(decoder) = Decoder::open(path)? else {
+        return Ok(None);
+    };
+    Ok(Some(
+        decoder.overview(max_side.clamp(1, 128) as u32, cancel)?,
+    ))
+}
+
 pub fn preview(path: &Path, max_side: usize, cancel: &AtomicBool) -> Option<RgbaImage> {
     check(cancel).ok()?;
     let decoder = Decoder::open(path).ok()??;
@@ -467,6 +481,13 @@ mod tests {
         let pixels = RgbImage::from_pixel(260, 150, Rgb([234, 45, 14]));
         pixels.save(&file.0).unwrap();
         let cancel = AtomicBool::new(false);
+        assert_eq!(
+            thumbnail(&file.0, 128, &cancel)
+                .unwrap()
+                .unwrap()
+                .dimensions(),
+            (128, 74)
+        );
         let (source, small) = open(&file.0, 130, &cancel).unwrap().unwrap();
         assert_eq!(small.dimensions(), (130, 75));
         assert_eq!(

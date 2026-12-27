@@ -102,6 +102,23 @@ pub fn open(
     Ok(crate::wic::open(path, max_side, cancel)?
         .map(|(s, img)| (Arc::new(Source(Kind::Wic(s))), img)))
 }
+
+pub fn thumbnail(
+    path: &Path,
+    max_side: usize,
+    cancel: &AtomicBool,
+) -> Result<Option<RgbaImage>, String> {
+    check(cancel)?;
+    let limit = max_side.clamp(1, 128);
+    if let Some(asset) = crate::asset::probe(path, 0, limit)? {
+        return Ok(Some(asset.overview(limit, cancel)?));
+    }
+    if let Some(mut raster) = Raster::probe(path)? {
+        return Ok(Some(raster.overview(limit, cancel)?));
+    }
+    crate::wic::thumbnail(path, limit, cancel)
+}
+
 pub fn preview(path: &Path, max_side: usize, cancel: &AtomicBool) -> Option<RgbaImage> {
     let limit = max_side.clamp(1, 1024);
     if let Some(asset) = crate::asset::probe(path, 4_000_000, max_side)

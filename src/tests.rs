@@ -285,6 +285,10 @@ fn bmp_on_demand_at_gigapixel_dimensions() {
     .unwrap();
     file.write_all(&[3, 7, 231]).unwrap();
     drop(file);
+    let thumbnail = large::thumbnail(&path, 128, &std::sync::atomic::AtomicBool::new(false))
+        .unwrap()
+        .unwrap();
+    assert_eq!(thumbnail.dimensions(), (128, 128));
     let ctx = Context::default();
     let mut app = ImageApp::new(&ctx, vec![path.clone()]);
     settle(&mut app, &ctx);
@@ -369,6 +373,110 @@ fn prefetch_actually_decodes_all_four_neighbors() {
     assert_eq!(app.current, Some(2));
     assert_eq!(app.slots.len(), 1);
     fs::remove_file(files.file(5)).unwrap();
+}
+
+#[test]
+fn folder_thumbnail_jobs_are_lazy_bounded_and_hidden_in_comparison() {
+    let files = Images::new();
+    let ctx = Context::default();
+    let mut app = ImageApp::new(&ctx, vec![]);
+    app.open(files.0.clone(), true);
+    settle(&mut app, &ctx);
+    assert!(app.thumbnail_strip_visible());
+
+    let visible: Vec<_> = (0..app.files.len()).collect();
+    app.sync_thumbnail_requests(&visible);
+    // Select before polling. Its thumbnail could be queued, running, or ready.
+    let old = app.thumbnail_requests[&app.files[2]];
+    app.select_file(2);
+    assert!(!app.thumbnail_requests.contains_key(&app.files[2]));
+    app.sync_thumbnail_requests(&visible);
+    assert_ne!(app.thumbnail_requests[&app.files[2]], old);
+    let deadline = Instant::now() + Duration::from_secs(6);
+    while !app.thumbnail_requests.is_empty() {
+        assert!(Instant::now() < deadline, "thumbnail decode timed out");
+        app.poll(&ctx);
+        thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(app.thumbnail_textures.len(), visible.len());
+    assert!(app.thumbnail_textures.iter().all(|thumbnail| {
+        thumbnail.texture.size()[0] <= 128 && thumbnail.texture.size()[1] <= 128
+    }));
+
+    app.select_file(2);
+    settle(&mut app, &ctx);
+    assert_eq!(app.current, Some(2));
+    app.compare(vec![files.file(1), files.file(2)]);
+    assert!(!app.thumbnail_strip_visible());
+    assert!(app.thumbnail_requests.is_empty());
+    assert!(app.thumbnail_textures.is_empty());
+    app.open(files.file(1), false);
+    settle(&mut app, &ctx);
+    assert!(app.thumbnail_strip_visible());
+}
+
+#[test]
+fn thumbnail_large_folder_limits_jobs_and_discards_obsolete_results() {
+    let files = Images::new();
+    for n in 5..=300 {
+        fs::copy(files.file(1), files.file(n)).unwrap();
+    }
+    let ctx = Context::default();
+    let mut app = ImageApp::new(&ctx, vec![files.file(1)]);
+    settle(&mut app, &ctx);
+    assert_eq!(app.files.len(), 300);
+    let frame = |app: &mut ImageApp| {
+        let _ = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1440., 800.),
+                )),
+                ..Default::default()
+            },
+            |ctx| app.render(ctx),
+        );
+    };
+    frame(&mut app);
+    assert_eq!(app.thumbnail_window.len(), 13);
+    assert_eq!(
+        app.thumbnail_requests.len() + app.thumbnail_textures.len(),
+        13
+    );
+    for center in (20..280).step_by(20) {
+        app.thumbnail_center = Some(center);
+        frame(&mut app);
+        assert_eq!(app.thumbnail_window.len(), 13);
+        assert!(app
+            .thumbnail_requests
+            .keys()
+            .all(|p| app.thumbnail_window.iter().any(|&i| &app.files[i] == p)));
+    }
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while !app.thumbnail_requests.is_empty() {
+        assert!(Instant::now() < deadline);
+        app.poll(&ctx);
+        thread::sleep(Duration::from_millis(1));
+    }
+    for &i in &app.thumbnail_window {
+        assert!(app
+            .thumbnail_textures
+            .iter()
+            .any(|t| t.path == app.files[i]));
+    }
+    assert!(app.thumbnail_texture_bytes <= THUMBNAIL_TEXTURE_BYTES);
+    assert!(app.thumbnail_textures.len() <= THUMBNAIL_TEXTURE_ITEMS);
+    assert!(!app.loader.contains(&app.files[260]));
+    app.settings.thumbnail_strip = false;
+    frame(&mut app);
+    assert!(app.thumbnail_requests.is_empty() && app.thumbnail_window.is_empty());
+    app.settings.thumbnail_strip = true;
+    frame(&mut app);
+    assert_eq!(app.thumbnail_window.len(), 13);
+    drop(app);
+    for n in 5..=300 {
+        fs::remove_file(files.file(n)).unwrap();
+    }
 }
 
 #[test]

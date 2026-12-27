@@ -3,11 +3,14 @@ use egui::{
     pos2, vec2, Align2, Button, Color32 as Color, FontId, Key, Painter, PointerButton, Pos2, Rect,
     RichText, Sense, Stroke, StrokeKind, Ui, Vec2, ViewportCommand,
 };
-use std::sync::atomic::{AtomicBool, Ordering};
 
 mod canvas;
 
-static LIGHT: AtomicBool = AtomicBool::new(false);
+// Each egui event loop owns its palette. Parallel headless renderers must
+// not change the colors of a frame being painted on another thread.
+thread_local! {
+    static LIGHT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
 
 #[derive(Clone, Copy)]
 pub(super) struct Palette {
@@ -30,7 +33,7 @@ pub(super) struct Palette {
 }
 
 pub(super) fn palette() -> Palette {
-    if LIGHT.load(Ordering::Relaxed) {
+    if LIGHT.get() {
         Palette {
             ink: Color::from_rgb(34, 42, 54),
             muted: Color::from_rgb(91, 103, 119),
@@ -72,7 +75,7 @@ pub(super) fn palette() -> Palette {
 }
 
 pub(super) fn configure_style(ctx: &Context, light: bool) {
-    LIGHT.store(light, Ordering::Relaxed);
+    LIGHT.set(light);
     let colors = palette();
     let fonts_dir =
         PathBuf::from(std::env::var_os("WINDIR").unwrap_or_else(|| r"C:\Windows".into()))
@@ -468,6 +471,16 @@ impl ImageApp {
                                 }
                             });
                             ui.separator();
+                            let mut thumbnails = self.settings.thumbnail_strip;
+                            if ui
+                                .checkbox(&mut thumbnails, "缩略图栏")
+                                .on_hover_text("单图浏览时显示缩略图，对比模式自动隐藏")
+                                .changed()
+                            {
+                                self.set_thumbnail_strip(thumbnails);
+                                ui.close();
+                            }
+                            ui.separator();
                             if item(ui, "适应窗口", "0") {
                                 self.apply_view(View::fit);
                             }
@@ -719,7 +732,7 @@ impl ImageApp {
                     for (i, mode) in ChannelMode::ALL.into_iter().enumerate() {
                         let selected = self.active().channel == mode;
                         let text = RichText::new(mode.label()).color(if selected {
-                            Color::WHITE
+                            palette().ink
                         } else {
                             palette().muted
                         });
@@ -871,7 +884,7 @@ impl ImageApp {
         }
     }
 
-    fn render(&mut self, ctx: &Context) {
+    pub(super) fn render(&mut self, ctx: &Context) {
         let light = self.settings.is_light();
         if light != self.light_theme {
             self.light_theme = light;
@@ -916,6 +929,10 @@ mod theme_tests {
         let ctx = Context::default();
         configure_style(&ctx, false);
         let dark = palette();
+        std::thread::spawn(|| configure_style(&Context::default(), true))
+            .join()
+            .unwrap();
+        assert_eq!(palette().bg, dark.bg);
         assert_eq!(ctx.style().visuals.panel_fill, dark.bg);
         assert_eq!(ctx.style().visuals.window_fill, dark.bar);
         assert_eq!(ctx.style().visuals.widgets.hovered.weak_bg_fill, dark.hover);

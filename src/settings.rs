@@ -43,10 +43,17 @@ struct Document {
     schema_version: u32,
     #[serde(default)]
     theme: ThemeMode,
+    #[serde(default = "default_thumbnail_strip")]
+    thumbnail_strip: bool,
+}
+
+fn default_thumbnail_strip() -> bool {
+    true
 }
 
 pub(crate) struct Store {
     pub(crate) theme: ThemeMode,
+    pub(crate) thumbnail_strip: bool,
     path: PathBuf,
     portable_path: PathBuf,
     fallback_path: Option<PathBuf>,
@@ -65,6 +72,7 @@ impl Default for Store {
         let fallback_path = app_data_path();
         let mut store = Self {
             theme: ThemeMode::System,
+            thumbnail_strip: true,
             path: portable_path.clone(),
             portable_path,
             fallback_path,
@@ -76,6 +84,20 @@ impl Default for Store {
 }
 
 impl Store {
+    #[cfg(test)]
+    pub(crate) fn isolated(path: PathBuf) -> Self {
+        let mut store = Self {
+            theme: ThemeMode::System,
+            thumbnail_strip: true,
+            path: path.clone(),
+            portable_path: path,
+            fallback_path: None,
+            notice: None,
+        };
+        store.read_existing();
+        store
+    }
+
     pub(crate) fn is_light(&self) -> bool {
         self.theme.is_light()
     }
@@ -86,9 +108,19 @@ impl Store {
 
     pub(crate) fn set_theme(&mut self, theme: ThemeMode) -> Result<(), String> {
         self.theme = theme;
+        self.persist()
+    }
+
+    pub(crate) fn set_thumbnail_strip(&mut self, shown: bool) -> Result<(), String> {
+        self.thumbnail_strip = shown;
+        self.persist()
+    }
+
+    fn persist(&mut self) -> Result<(), String> {
         let document = Document {
             schema_version: SCHEMA_VERSION,
-            theme,
+            theme: self.theme,
+            thumbnail_strip: self.thumbnail_strip,
         };
         let bytes = serde_json::to_vec_pretty(&document).map_err(|e| e.to_string())?;
         match write_atomic(&self.portable_path, &bytes) {
@@ -130,6 +162,7 @@ impl Store {
             match serde_json::from_slice::<Document>(&bytes) {
                 Ok(doc) if doc.schema_version == SCHEMA_VERSION => {
                     self.theme = doc.theme;
+                    self.thumbnail_strip = doc.thumbnail_strip;
                     self.path = path;
                     return;
                 }
@@ -228,9 +261,16 @@ mod tests {
         let encoded = serde_json::to_string(&Document {
             schema_version: SCHEMA_VERSION,
             theme: ThemeMode::Light,
+            thumbnail_strip: true,
         })
         .unwrap();
-        assert_eq!(encoded, r#"{"schema_version":1,"theme":"light"}"#);
+        assert_eq!(
+            encoded,
+            r#"{"schema_version":1,"theme":"light","thumbnail_strip":true}"#
+        );
+        let old =
+            serde_json::from_str::<Document>(r#"{"schema_version":1,"theme":"dark"}"#).unwrap();
+        assert!(old.thumbnail_strip);
         assert!(ThemeMode::Light.is_light());
         assert!(!ThemeMode::Dark.is_light());
     }
@@ -246,15 +286,18 @@ mod tests {
             &serde_json::to_vec(&Document {
                 schema_version: SCHEMA_VERSION,
                 theme: ThemeMode::Dark,
+                thumbnail_strip: false,
             })
             .unwrap(),
         )
         .unwrap();
         let loaded: Document = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         assert_eq!(loaded.theme, ThemeMode::Dark);
+        assert!(!loaded.thumbnail_strip);
         fs::write(&path, b"not json").unwrap();
         let mut store = Store {
             theme: ThemeMode::System,
+            thumbnail_strip: true,
             path: path.clone(),
             portable_path: path.clone(),
             fallback_path: None,
@@ -262,12 +305,35 @@ mod tests {
         };
         store.read_existing();
         assert_eq!(store.theme, ThemeMode::System);
+        assert!(store.thumbnail_strip);
         assert!(store.notice.as_deref().unwrap().contains("原文件已保留"));
         assert!(fs::read_dir(&root).unwrap().any(|entry| entry
             .unwrap()
             .file_name()
             .to_string_lossy()
             .contains("corrupt-")));
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn thumbnail_visibility_is_persisted_with_theme_settings() {
+        let root = std::env::temp_dir().join(format!("imagei-thumbnails-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let path = root.join("settings.json");
+        let mut store = Store {
+            theme: ThemeMode::System,
+            thumbnail_strip: true,
+            path: path.clone(),
+            portable_path: path.clone(),
+            fallback_path: None,
+            notice: None,
+        };
+        store.set_thumbnail_strip(false).unwrap();
+        store.set_theme(ThemeMode::Dark).unwrap();
+        let loaded: Document = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(loaded.theme, ThemeMode::Dark);
+        assert!(!loaded.thumbnail_strip);
         let _ = fs::remove_dir_all(root);
     }
 }

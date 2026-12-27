@@ -12,6 +12,7 @@
 | 缩放、平移、旋转、翻转 | [viewport.rs](viewport.rs) 的 `View` | `apply_view`、`set_channel`、`toggle_sync` 控制同步范围，`tiles::pixel` 将指针反算到源像素 |
 | A/B、分割线、差异高亮 | [compare.rs](compare.rs) 的 `Comparison`、`set_mode`、`ensure_diff`、`Difference::region` | `canvas.rs` 的 `overlay_bar`、`paint_overlay`、`side_at` 控制显示、落点和取色对象 |
 | 翻图、预读、取消、整图解码 | [main.rs](main.rs) 的 `navigate`、`neighbors`、`poll` 和 [loader.rs](loader.rs) 的 `Queue`、`worker`、`cached` | 调整预读数量时同时检查 `neighbors` 的顺序和 `Loader::prefetch` 的条数限制 |
+| 横向缩略图栏 | [ui/canvas.rs](ui/canvas.rs) 的 `workspace_regions`、`thumbnail_indices`、`thumbnail_requests` 和 `thumbnail_strip` | [main.rs](main.rs) 的 `sync_thumbnail_requests`、`clear_thumbnails`、`select_file` 管理请求和纹理。[loader.rs](loader.rs) 的 `cached_thumbnail` 和 `ThumbnailCache` 管理解码与像素缓存 |
 | 超大图片和高清块 | [large.rs](large.rs) 的 `open`、`preview`、`Source::region` 和 [tiles.rs](tiles.rs) 的 `Tiles` | BMP、TIFF 在 `large.rs`，PSD、TGA、DDS 在 [asset.rs](asset.rs)，系统解码在 [wic.rs](wic.rs) |
 | 开机启动 | [platform/startup.rs](platform/startup.rs) 的 `status`、`set_enabled` | `ui.rs` 的 `startup_menu` 处理开关和路径修复。`ImageApp::new` 检查旧路径 |
 | 主题和配置 | [settings.rs](settings.rs) 的 `ThemeMode`、`Store`、`write_atomic` | `Store` 优先保存 EXE 旁的 JSON，失败时回退 LOCALAPPDATA；`render` 轮询系统颜色并刷新样式和透明网格 |
@@ -25,8 +26,15 @@
 1. `main` 收集路径。首帧 `render` 获取显卡纹理上限后处理启动参数。资源管理器拖放由 `workspace` 计算目标格，两条路径都进入 `drop_paths`。文件菜单还会直接调用 `open`。
 2. 单图同时发起当前图加载和所在目录扫描。多图由 `compare` 或 `add` 分配 `Slot`。每个格保存路径、通道、视口、请求编号、像素和纹理。`replace` 负责取消旧请求并清理旧图块和差异结果。
 3. `Loader` 在后台处理目录、图片、预读和图块。`cached` 按路径、文件长度和修改时间查缓存。命中后复用解码像素，未命中时根据格式、尺寸和显卡上限选择整图或分块。
-4. `ImageApp::poll` 处理 `List`、`Preview`、`Image`、`Tile` 事件，按请求编号匹配结果。预览上传后保留请求，最终图到达后才结束请求。连续翻图时要同时取消旧任务并拦截迟到结果。
+4. `ImageApp::poll` 处理 `List`、`Preview`、`Image`、`Tile`、`Thumbnail` 事件，按请求编号匹配结果。预览上传后保留请求，最终图到达后才结束请求。连续翻图时要同时取消旧任务并拦截迟到结果。
 5. `Tiles::paint` 先绘制底图，根据可见区域收集高清块。`sample` 可优先请求取色所在块。每帧末尾 `finish` 去重、取消移出视口的任务并提交新请求。
+
+## 缩略图栏维护
+
+- `thumbnail_strip_visible` 由用户开关、文件数和单图模式共同决定。状态栏固定高 28，展开时在上方划出 88 逻辑像素。切到对比不写设置。旧配置没有 `thumbnail_strip` 时按开启处理。
+- `thumbnail_center` 只控制滚轮预览位置，`current` 始终指向主图。点击或方向键翻页后重新跟随主图。最多显示 11 张，按中心向两侧安排请求，最后补左右各一张。列表很短时按文件顺序显示，避免重复。
+- `thumbnail_window` 保存上次请求的索引序列，避免每帧重排。原图抢占同路径缩略图时要同步删除 `thumbnail_requests` 中的编号并清空窗口索引，下一次布局会按需补发。切换目录、收起或进入对比时取消任务，丢弃迟到事件并释放纹理。失败记录只留在当前窗口内。
+- 两个工作线程最多一个处理预读或缩略图。优先复用命中的原图或概览，未命中时走 `large::thumbnail`，最后走 64 MiB 受限回退。长边固定 128，改变尺寸策略时相应修改缓存键。解码缓存按路径、修改时间、长度匹配，上限 16 MiB / 256 项。界面纹理上限 8 MiB / 128 项。内存预算不含解码器临时缓冲和驱动开销。
 
 ## 容易引入回归的地方
 
@@ -55,6 +63,7 @@
 | 网格、拖动、菜单 | `ui::canvas::tests` | 2–9 格无重叠、拖动目标、分割线、放大后的绘制量 |
 | 主题、设置与应用身份 | `ui::theme_tests`、`settings::tests`、`instance::tests` | 两套主题 token、JSON 往返与损坏备份、单实例 Mutex 的建立和释放 |
 | 视口和同步 | `viewport::tests`、`rejoining_sync` | 缩放锚点、旋转后翻转、恢复同步和选中格 |
+| 缩略图栏 | `thumbnail`、`navigating_to_running_preload` | 300 张目录、快速切换、可见范围、缓存和请求上限、收起与重启、滚轮和方向键、对比隐藏、长文件名与 DPI |
 | 加载与预读 | `loader::tests`、`prefetch`、`progressive_preview` | 取消、预算、前后各两张、预览先于原图 |
 | 大图与取色 | `large::tests`、`wic::tests`、`tiled_diff`、`gigapixel` | 跨条带读取、原图块取色、差异像素 |
 | 系统集成 | `platform::startup::tests`、`embedded_application_icon` | 隔离键启停与路径迁移、窗口 PNG。发布 EXE 的 ICO 还要单独检查 |

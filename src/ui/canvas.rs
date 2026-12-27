@@ -6,6 +6,54 @@ struct Cell {
     canvas: Rect,
 }
 
+fn workspace_regions(full: Rect, show_thumbnails: bool) -> (Rect, Rect, Rect) {
+    let status_height = 28.0;
+    let strip_height = if show_thumbnails { 88.0 } else { 0.0 };
+    let status_top = full.bottom() - status_height;
+    let strip_top = status_top - strip_height;
+    (
+        Rect::from_min_max(full.min, pos2(full.right(), strip_top)),
+        Rect::from_min_max(pos2(full.left(), strip_top), pos2(full.right(), status_top)),
+        Rect::from_min_max(pos2(full.left(), status_top), full.max),
+    )
+}
+
+fn thumbnail_indices(current: usize, total: usize, visible: usize) -> Vec<usize> {
+    if total == 0 || visible == 0 {
+        return Vec::new();
+    }
+    let count = visible.min(total);
+    if count == total {
+        return (0..total).collect();
+    }
+    let start = (current as isize - count as isize / 2).rem_euclid(total as isize) as usize;
+    (0..count).map(|offset| (start + offset) % total).collect()
+}
+
+// Visible cards are scheduled from the center out, then one extra on
+// each side. Keep this bounded even when the folder has thousands of files.
+fn thumbnail_requests(visible: &[usize], total: usize) -> Vec<usize> {
+    let mut order = Vec::with_capacity(visible.len() + 2);
+    let Some((&first, &last)) = visible.first().zip(visible.last()) else {
+        return order;
+    };
+    let mid = visible.len() / 2;
+    for offset in 0..visible.len() {
+        let i = if offset % 2 == 0 {
+            mid + offset / 2
+        } else {
+            mid - offset.div_ceil(2)
+        };
+        order.push(visible[i]);
+    }
+    for i in [(first + total - 1) % total, (last + 1) % total] {
+        if !order.contains(&i) {
+            order.push(i);
+        }
+    }
+    order
+}
+
 fn grid(area: Rect, count: usize, layout: LayoutMode) -> Vec<Cell> {
     if count == 1 {
         return vec![Cell {
@@ -233,19 +281,19 @@ impl ImageApp {
     pub(super) fn workspace(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
         let full = ui.max_rect();
-        let (area, status) = (
-            Rect::from_min_max(full.min, full.max - vec2(0., 28.)),
-            Rect::from_min_max(full.left_bottom() - vec2(0., 28.), full.max),
-        );
+        let show_thumbnails = self.thumbnail_strip_visible();
+        let (area, mut strip, mut status) = workspace_regions(full, show_thumbnails);
         let mut cells = grid(area, self.slots.len(), self.layout);
         if self.compare_ui.mode != Mode::Grid && !self.pair_valid() {
             self.set_mode(Mode::Grid);
         }
         let mut area = area;
+        let mut overlay_height = 0.0;
         if self.compare_ui.mode != Mode::Grid {
             let head = Rect::from_min_size(area.min, vec2(area.width(), 32.));
             if self.overlay_bar(ui, head) {
                 area.min.y += 32.;
+                overlay_height = 32.0;
                 cells = vec![
                     Cell {
                         frame: area,
@@ -271,7 +319,11 @@ impl ImageApp {
         };
         if !paths.is_empty() {
             self.drop_paths(paths, target);
-
+            let show_thumbnails = self.thumbnail_strip_visible();
+            (area, strip, status) = workspace_regions(full, show_thumbnails);
+            if self.compare_ui.mode != Mode::Grid {
+                area.min.y += overlay_height;
+            }
             if self.compare_ui.mode == Mode::Grid {
                 cells = grid(area, self.slots.len(), self.layout);
             } else {
@@ -285,21 +337,227 @@ impl ImageApp {
             }
         }
         self.pointer(ui, area, &cells);
-        let p = ui.painter();
-        if self.compare_ui.mode == Mode::Grid {
-            for (i, &cell) in cells.iter().enumerate() {
-                self.paint_cell(p, i, cell, hovering && target == Some(i));
-            }
+        let toggle = if !self.comparing() && self.files.len() > 1 {
+            let rect =
+                Rect::from_center_size(status.right_center() - vec2(20., 0.), vec2(32., 24.));
+            status.max.x = rect.left() - 3.;
+            Some(rect)
         } else {
-            self.ensure_diff();
-            self.paint_overlay(&ctx, p, area);
+            None
+        };
+        {
+            let p = ui.painter();
+            if self.compare_ui.mode == Mode::Grid {
+                for (i, &cell) in cells.iter().enumerate() {
+                    self.paint_cell(p, i, cell, hovering && target == Some(i));
+                }
+            } else {
+                self.ensure_diff();
+                self.paint_overlay(&ctx, p, area);
+            }
+            self.status(p, status, cells[self.selected].canvas);
         }
-        self.status(p, status, cells[self.selected].canvas);
+        if self.thumbnail_strip_visible() {
+            self.thumbnail_strip(ui, strip);
+        } else {
+            self.sync_thumbnail_requests(&[]);
+        }
         if self.picker {
+            let p = ui.painter();
             self.pick(&ctx, p, status, &cells);
         }
         self.tiles.finish(&self.loader, &mut self.next_id);
         caption_drag(ui, status, "status");
+        if let Some(rect) = toggle {
+            let shown = self.thumbnail_strip_visible();
+            let hint = if shown {
+                "收起缩略图栏"
+            } else {
+                "展开缩略图栏"
+            };
+            let response = ui
+                .interact(rect, ui.id().with("toggle-thumbnails"), Sense::click())
+                .on_hover_text(hint);
+            response
+                .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, hint));
+            let p = ui.painter();
+            p.rect_filled(
+                Rect::from_min_max(status.right_top(), full.max),
+                0,
+                palette().top,
+            );
+            let fill = if response.is_pointer_button_down_on() {
+                palette().selected
+            } else if response.hovered() || response.has_focus() {
+                palette().hover
+            } else {
+                palette().bar
+            };
+            p.rect_filled(rect, 4, fill);
+            let c = rect.center();
+            let dy = if shown { 2.5 } else { -2.5 };
+            p.add(egui::Shape::line(
+                vec![c + vec2(-5., -dy), c + vec2(0., dy), c + vec2(5., -dy)],
+                Stroke::new(
+                    1.6_f32,
+                    if response.hovered() || response.has_focus() {
+                        palette().blue
+                    } else {
+                        palette().ink
+                    },
+                ),
+            ));
+            if response.clicked() {
+                self.set_thumbnail_strip(!shown);
+                ui.ctx().request_repaint();
+            }
+        }
+    }
+
+    fn thumbnail_strip(&mut self, ui: &mut Ui, bar: Rect) {
+        let total = self.files.len();
+        if total < 2 || !bar.is_positive() {
+            self.sync_thumbnail_requests(&[]);
+            return;
+        }
+        let slot_width = 104.0;
+        let gap = 7.0;
+        let fit = ((bar.width() - 24.0) / (slot_width + gap)).floor().max(3.0) as usize;
+        let mut count = fit.min(11).min(total);
+        if count < total && count % 2 == 0 {
+            count -= 1;
+        }
+        let selected = self.current.unwrap_or(0).min(total - 1);
+        if count == total {
+            self.thumbnail_center = None;
+        } else if self.drag.is_none()
+            && !egui::Popup::is_any_open(ui.ctx())
+            && ui.rect_contains_pointer(bar)
+        {
+            let delta = ui.input(|i| i.raw_scroll_delta);
+            let wheel = if delta.x.abs() > delta.y.abs() {
+                delta.x
+            } else {
+                delta.y
+            };
+            if wheel != 0. {
+                let step = if wheel > 0. { -1 } else { 1 };
+                let center = self.thumbnail_center.unwrap_or(selected);
+                self.thumbnail_center =
+                    Some((center as isize + step).rem_euclid(total as isize) as usize);
+            }
+        }
+        let indices = thumbnail_indices(self.thumbnail_center.unwrap_or(selected), total, count);
+        self.sync_thumbnail_requests(&thumbnail_requests(&indices, total));
+
+        let painter = ui.painter().with_clip_rect(bar);
+        painter.rect_filled(bar, 0, palette().bar);
+        painter.hline(
+            bar.x_range(),
+            bar.top(),
+            Stroke::new(1.0_f32, palette().line),
+        );
+        let item_height = (bar.height() - 10.0).max(1.0);
+        let all_width = count as f32 * slot_width + count.saturating_sub(1) as f32 * gap;
+        let first_x = bar.center().x - all_width * 0.5;
+        let first_y = bar.center().y - item_height * 0.5;
+        let mut chosen = None;
+        for (position, &index) in indices.iter().enumerate() {
+            let texture = self.thumbnail_texture(index);
+            let path = &self.files[index];
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            let rect = Rect::from_min_size(
+                pos2(first_x + position as f32 * (slot_width + gap), first_y),
+                vec2(slot_width, item_height),
+            );
+            let response = ui
+                .interact(
+                    rect,
+                    ui.id().with(("thumbnail", index, path)),
+                    Sense::click(),
+                )
+                .on_hover_text(format!("{} / {}  ·  {}", index + 1, total, name));
+            let active = index == selected;
+            response.widget_info(|| {
+                egui::WidgetInfo::selected(egui::WidgetType::Button, true, active, name.as_ref())
+            });
+            let fill = if response.is_pointer_button_down_on() || active {
+                palette().selected
+            } else if response.hovered() {
+                palette().hover
+            } else {
+                palette().top
+            };
+            painter.rect_filled(rect, 5, fill);
+            let stroke = if active || response.has_focus() {
+                Stroke::new(1.5_f32, palette().blue)
+            } else {
+                Stroke::new(1.0_f32, palette().line)
+            };
+            painter.rect_stroke(rect, 5, stroke, StrokeKind::Inside);
+
+            let image_area = Rect::from_min_max(
+                rect.min + vec2(6.0, 5.0),
+                pos2(rect.right() - 6.0, rect.top() + item_height - 22.0),
+            );
+            if let Some(texture) = texture {
+                let size = texture.size_vec2();
+                let scale = (image_area.width() / size.x).min(image_area.height() / size.y);
+                if scale.is_finite() && scale > 0.0 {
+                    let image_rect = Rect::from_center_size(image_area.center(), size * scale);
+                    painter.image(
+                        texture.id(),
+                        image_rect,
+                        Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)),
+                        Color::WHITE,
+                    );
+                }
+            } else {
+                painter.rect_filled(image_area, 3, palette().bg);
+                let state = if self.thumbnail_failures.contains(path) {
+                    "无预览"
+                } else {
+                    "加载中"
+                };
+                painter.text(
+                    image_area.center(),
+                    Align2::CENTER_CENTER,
+                    state,
+                    FontId::proportional(11.0),
+                    palette().muted,
+                );
+            }
+            let caption = Rect::from_center_size(
+                pos2(rect.center().x, rect.bottom() - 11.0),
+                vec2(rect.width() - 10., 19.),
+            );
+            let color = if active {
+                palette().ink
+            } else {
+                palette().muted
+            };
+            let mut job = egui::text::LayoutJob::simple_singleline(
+                name.into_owned(),
+                FontId::proportional(12.),
+                color,
+            );
+            job.wrap.max_width = caption.width();
+            job.wrap.max_rows = 1;
+            job.wrap.break_anywhere = true;
+            let galley = painter.layout_job(job);
+            painter.with_clip_rect(caption).galley(
+                caption.center() - galley.size() * 0.5,
+                galley,
+                color,
+            );
+            if response.clicked() {
+                chosen = Some(index);
+            }
+        }
+        if let Some(index) = chosen {
+            self.select_file(index);
+            ui.ctx().request_repaint();
+        }
     }
 
     fn side_at(&self, ctx: &Context, cells: &[Cell], pos: Pos2) -> Option<usize> {
@@ -978,5 +1236,163 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn thumbnail_window_centers_selection_wraps_and_does_not_duplicate_short_lists() {
+        assert_eq!(thumbnail_indices(0, 10, 7), [7, 8, 9, 0, 1, 2, 3]);
+        assert_eq!(thumbnail_indices(5, 10, 7), [2, 3, 4, 5, 6, 7, 8]);
+        assert_eq!(thumbnail_indices(3, 4, 9), [0, 1, 2, 3]);
+        assert_eq!(thumbnail_indices(0, 0, 9), Vec::<usize>::new());
+        assert_eq!(thumbnail_requests(&[9, 0, 1], 10), [0, 9, 1, 8, 2]);
+        for total in 2..=300 {
+            for count in 3..=11 {
+                let indices = thumbnail_indices(0, total, count);
+                let request = thumbnail_requests(&indices, total);
+                assert_eq!(request.len(), (count + 2).min(total));
+                assert_eq!(request.iter().collect::<HashSet<_>>().len(), request.len());
+                assert!(indices.iter().all(|i| request[..indices.len()].contains(i)));
+            }
+        }
+    }
+
+    #[test]
+    fn thumbnail_strip_keeps_status_and_canvas_regions_disjoint() {
+        let full = Rect::from_min_size(Pos2::ZERO, vec2(1200., 700.));
+        let (canvas, strip, status) = workspace_regions(full, true);
+        assert_eq!(canvas.height(), 584.);
+        assert_eq!(strip.height(), 88.);
+        assert_eq!(status.height(), 28.);
+        assert_eq!(canvas.bottom(), strip.top());
+        assert_eq!(strip.bottom(), status.top());
+        let (_, hidden, _) = workspace_regions(full, false);
+        assert_eq!(hidden.height(), 0.);
+    }
+
+    #[test]
+    fn thumbnail_captions_are_clipped_at_minimum_size_and_scaled_dpi() {
+        let (ctx, mut app) = test_app(1);
+        app.files = (0..40)
+            .map(|i| PathBuf::from(format!("长文件名 文件夹中的样图第 {i} 个版本.png")))
+            .collect();
+        app.current = Some(0);
+        app.slots[0].path = Some(app.files[0].clone());
+        for scale in [1.0, 1.25, 1.5] {
+            for (size, expected) in [
+                (vec2(640., 420.), 5),
+                (vec2(1200., 800.), 9),
+                (vec2(1920., 1080.), 11),
+            ] {
+                let mut input = RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+                    focused: true,
+                    ..Default::default()
+                };
+                input
+                    .viewports
+                    .get_mut(&ViewportId::ROOT)
+                    .unwrap()
+                    .native_pixels_per_point = Some(scale);
+                let output = ctx.run(input, |ctx| app.render(ctx));
+                assert_eq!(output.pixels_per_point, scale);
+                let captions = output.shapes.iter().filter(|s| {
+                    matches!(&s.shape, egui::Shape::Text(t) if t.galley.text().starts_with("长文件名"))
+                        && s.clip_rect.top() >= size.y - 116. && s.clip_rect.bottom() <= size.y - 28.
+                }).collect::<Vec<_>>();
+                assert_eq!(captions.len(), expected);
+                assert!(captions.iter().all(|s| s.clip_rect.width() <= 94.1));
+                assert!(captions
+                    .windows(2)
+                    .all(|pair| pair[0].clip_rect.right() < pair[1].clip_rect.left()));
+                assert_eq!(app.thumbnail_window.len(), expected + 2);
+            }
+        }
+    }
+
+    #[test]
+    fn thumbnail_status_button_toggles_and_persists_without_window_drag() {
+        let (ctx, mut app) = test_app(1);
+        let path = std::env::temp_dir().join(format!(
+            "imagei-strip-{}-{:?}.json",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        app.settings = settings::Store::isolated(path.clone());
+        app.files = vec!["a.png".into(), "b.png".into()];
+        app.current = Some(0);
+        app.slots[0].path = Some(app.files[0].clone());
+        frame(&ctx, &mut app, vec![]);
+        let point = pos2(1180., 786.);
+        for shown in [false, true] {
+            frame(&ctx, &mut app, vec![Event::PointerMoved(point)]);
+            frame(&ctx, &mut app, vec![button(point, true)]);
+            let output = frame(&ctx, &mut app, vec![button(point, false)]);
+            assert!(!output.viewport_output[&ViewportId::ROOT]
+                .commands
+                .iter()
+                .any(|c| matches!(c, ViewportCommand::StartDrag)));
+            assert_eq!(app.thumbnail_strip_visible(), shown);
+            assert_eq!(
+                settings::Store::isolated(path.clone()).thumbnail_strip,
+                shown
+            );
+            if !shown {
+                assert!(app.thumbnail_requests.is_empty() && app.thumbnail_textures.is_empty());
+            }
+        }
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn thumbnail_wheel_does_not_change_main_image_or_zoom_and_arrows_recenter() {
+        let (ctx, mut app) = test_app(1);
+        app.files = (0..300)
+            .map(|i| PathBuf::from(format!("非常长的中文文件名 作品版本 {i}.png")))
+            .collect();
+        app.current = Some(0);
+        app.slots[0].path = Some(app.files[0].clone());
+        let before = app.active().view;
+        frame(&ctx, &mut app, vec![]);
+        assert_eq!(app.thumbnail_window.len(), 11);
+        frame(
+            &ctx,
+            &mut app,
+            vec![
+                Event::PointerMoved(pos2(600., 728.)),
+                Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Line,
+                    delta: vec2(0., -1.),
+                    modifiers: Modifiers::default(),
+                },
+            ],
+        );
+        assert_eq!(app.thumbnail_center, Some(1));
+        assert_eq!(app.current, Some(0));
+        assert_eq!(app.active().view, before);
+        assert!(app.thumbnail_failures.len() <= 11);
+        app.navigate(-1);
+        assert_eq!(app.current, Some(299));
+        assert_eq!(app.thumbnail_center, None);
+    }
+
+    #[test]
+    fn clicking_thumbnail_selects_its_file_without_dragging_the_window() {
+        let (ctx, mut app) = test_app(1);
+        app.files = (0..12)
+            .map(|index| PathBuf::from(format!("photo-{index}.png")))
+            .collect();
+        app.current = Some(5);
+        app.slots[0].path = Some(app.files[5].clone());
+        app.thumbnail_failures.extend(app.files.iter().cloned());
+        frame(&ctx, &mut app, vec![]);
+        let position = pos2(822., 728.);
+        frame(&ctx, &mut app, vec![Event::PointerMoved(position)]);
+        frame(&ctx, &mut app, vec![button(position, true)]);
+        let output = frame(&ctx, &mut app, vec![button(position, false)]);
+        assert_eq!(app.current, Some(7));
+        assert!(!output.viewport_output[&ViewportId::ROOT]
+            .commands
+            .iter()
+            .any(|command| matches!(command, ViewportCommand::StartDrag)));
     }
 }

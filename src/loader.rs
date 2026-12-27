@@ -33,13 +33,16 @@ pub enum Event {
     Preview(u64, Prepared),
     Image(u64, Result<Prepared, String>),
     Tile(u64, Result<Prepared, String>),
+    Thumbnail(u64, PathBuf, Result<Arc<RgbaImage>, String>),
 }
 impl Event {
     fn id(&self) -> u64 {
         match self {
-            Self::List(id, _) | Self::Image(id, _) | Self::Preview(id, _) | Self::Tile(id, _) => {
-                *id
-            }
+            Self::List(id, _)
+            | Self::Image(id, _)
+            | Self::Preview(id, _)
+            | Self::Tile(id, _)
+            | Self::Thumbnail(id, _, _) => *id,
         }
     }
 }
@@ -47,6 +50,7 @@ enum Kind {
     Load(ChannelMode, usize),
     Scan,
     Preload,
+    Thumbnail,
     Tile(Arc<Source>, [u32; 4], ChannelMode),
 }
 struct Job {
@@ -68,6 +72,9 @@ impl Job {
         self.cancelled.load(Ordering::Relaxed)
     }
     fn idle(&self) -> bool {
+        matches!(self.kind, Kind::Preload | Kind::Thumbnail)
+    }
+    fn preload(&self) -> bool {
         matches!(self.kind, Kind::Preload)
     }
 }
@@ -114,6 +121,7 @@ struct Shared {
     queue: Mutex<Queue>,
     changed: Condvar,
     cache: Mutex<Cache>,
+    thumbnail_cache: Mutex<ThumbnailCache>,
 }
 pub struct Loader(Arc<Shared>);
 impl Loader {
@@ -139,15 +147,31 @@ impl Loader {
     }
     pub fn prefetch(&self, paths: Vec<PathBuf>) {
         let mut q = self.0.queue.lock().unwrap();
-        q.pending.retain(|j| !j.idle());
+        q.pending.retain(|j| !j.preload());
         for r in &q.running {
-            if r.idle() && !paths.contains(&r.path) && !q.pending.iter().any(|j| j.path == r.path) {
+            if r.preload()
+                && !paths.contains(&r.path)
+                && !q
+                    .pending
+                    .iter()
+                    .any(|j| matches!(j.kind, Kind::Load(..)) && j.path == r.path)
+            {
                 r.cancelled.store(true, Ordering::Relaxed);
             }
         }
         for path in paths.into_iter().take(4) {
-            if !q.running.iter().any(|r| r.path == path && !r.cancelled()) {
-                q.pending.push_back(Job::new(0, path, Kind::Preload));
+            if !q
+                .running
+                .iter()
+                .any(|r| r.preload() && r.path == path && !r.cancelled())
+                && !q.pending.iter().any(|r| r.preload() && r.path == path)
+            {
+                let index = q
+                    .pending
+                    .iter()
+                    .position(|job| matches!(job.kind, Kind::Thumbnail))
+                    .unwrap_or(q.pending.len());
+                q.pending.insert(index, Job::new(0, path, Kind::Preload));
             }
         }
         self.0.changed.notify_all();
@@ -166,12 +190,21 @@ impl Loader {
         if let Ok(mut cache) = self.0.cache.try_lock() {
             cache.trim(budget());
         }
+        if let Ok(mut cache) = self.0.thumbnail_cache.try_lock() {
+            cache.trim();
+        }
     }
     pub fn scan(&self, id: u64, path: PathBuf) {
         self.submit(Job::new(id, path, Kind::Scan));
     }
     pub fn load(&self, id: u64, path: PathBuf, c: ChannelMode, max: usize) {
         self.submit(Job::new(id, path, Kind::Load(c, max)));
+    }
+    pub fn thumbnail(&self, id: u64, path: PathBuf) {
+        let mut q = self.0.queue.lock().unwrap();
+        q.cancel(id);
+        q.pending.push_back(Job::new(id, path, Kind::Thumbnail));
+        self.0.changed.notify_all();
     }
     pub fn tile(&self, id: u64, src: Arc<Source>, rect: [u32; 4], c: ChannelMode) {
         self.submit(Job::new(id, PathBuf::new(), Kind::Tile(src, rect, c)));
@@ -181,7 +214,13 @@ impl Loader {
         self.0.changed.notify_all();
     }
     pub fn poll(&self) -> Option<Event> {
-        let result = self.0.queue.lock().unwrap().ready.pop_front();
+        let mut q = self.0.queue.lock().unwrap();
+        let index = q
+            .ready
+            .iter()
+            .position(|event| !matches!(event, Event::Thumbnail(..)))
+            .unwrap_or(0);
+        let result = q.ready.remove(index);
         if result.is_some() {
             self.0.changed.notify_one();
         }
@@ -223,6 +262,11 @@ fn worker(shared: &Shared, ctx: &Context) {
                 let _ = cached(shared, ctx, &job, 16384, None);
                 None
             }
+            Kind::Thumbnail => Some(Event::Thumbnail(
+                job.id,
+                job.path.clone(),
+                cached_thumbnail(shared, &job),
+            )),
             Kind::Load(channel, side) => Some(Event::Image(
                 job.id,
                 cached(shared, ctx, &job, *side, Some(*channel)).and_then(|(pixels, src)| {
@@ -241,6 +285,7 @@ fn worker(shared: &Shared, ctx: &Context) {
                 Kind::Preload => None,
                 Kind::Scan => Some(Event::List(job.id, Err(e))),
                 Kind::Tile(..) => Some(Event::Tile(job.id, Err(e))),
+                Kind::Thumbnail => Some(Event::Thumbnail(job.id, job.path.clone(), Err(e))),
                 _ => Some(Event::Image(job.id, Err(e))),
             }
         });
@@ -320,6 +365,43 @@ impl Cache {
         }
     }
 }
+
+const THUMBNAIL_CACHE_BYTES: usize = 16 << 20;
+const THUMBNAIL_CACHE_ITEMS: usize = 256;
+const THUMBNAIL_DECODE_BYTES: u64 = 64 << 20;
+
+#[derive(Default)]
+struct ThumbnailCache(VecDeque<(CacheKey, Arc<RgbaImage>)>);
+impl ThumbnailCache {
+    fn get(&mut self, key: &CacheKey) -> Option<Arc<RgbaImage>> {
+        let idx = self.0.iter().position(|(k, _)| k == key)?;
+        let item = self.0.remove(idx)?;
+        let image = item.1.clone();
+        self.0.push_front(item);
+        Some(image)
+    }
+
+    fn insert(&mut self, key: CacheKey, image: Arc<RgbaImage>) {
+        self.0.retain(|(old, _)| old.path != key.path);
+        self.0.push_front((key, image));
+        self.trim();
+    }
+
+    fn trim(&mut self) {
+        let mut total = self
+            .0
+            .iter()
+            .map(|(_, image)| image.as_raw().capacity())
+            .sum::<usize>();
+        while total > THUMBNAIL_CACHE_BYTES || self.0.len() > THUMBNAIL_CACHE_ITEMS {
+            let Some((_, image)) = self.0.pop_back() else {
+                break;
+            };
+            total -= image.as_raw().capacity();
+        }
+    }
+}
+
 fn cached(
     shared: &Shared,
     ctx: &Context,
@@ -412,6 +494,87 @@ fn cached(
     }
     Ok(raw)
 }
+
+fn cached_thumbnail(shared: &Shared, job: &Job) -> Result<Arc<RgbaImage>, String> {
+    let metadata = fs::metadata(&job.path).map_err(error_text)?;
+    let key = CacheKey {
+        path: job.path.clone(),
+        bytes: metadata.len(),
+        modified: metadata.modified().map_err(error_text)?,
+    };
+    if let Some(image) = shared.thumbnail_cache.lock().unwrap().get(&key) {
+        return Ok(image);
+    }
+    if job.cancelled() {
+        return Err("已取消".into());
+    }
+    // Reuse an existing full image or overview without promoting it in the
+    // main LRU. Never keep its allocation alive in the thumbnail cache.
+    const SIDE: usize = 128;
+    let cached = shared
+        .cache
+        .lock()
+        .unwrap()
+        .0
+        .iter()
+        .find(|(k, _)| k == &key)
+        .map(|(_, raw)| raw.0.clone());
+    let image = if let Some(pixels) = cached {
+        let (w, h) = pixels.dimensions();
+        let scale = (SIDE as f64 / w.max(h) as f64).min(1.0);
+        let scaled = |v: u32| (v as f64 * scale).round().max(1.0) as u32;
+        image::imageops::thumbnail(pixels.as_ref(), scaled(w), scaled(h))
+    } else {
+        thumbnail_image(&job.path, SIDE, &job.cancelled)?
+    };
+    if job.cancelled() {
+        return Err("已取消".into());
+    }
+    let image = Arc::new(image);
+    if image.as_raw().capacity() <= THUMBNAIL_CACHE_BYTES {
+        shared
+            .thumbnail_cache
+            .lock()
+            .unwrap()
+            .insert(key, image.clone());
+    }
+    Ok(image)
+}
+
+fn thumbnail_image(path: &Path, max_side: usize, cancel: &AtomicBool) -> Result<RgbaImage, String> {
+    if let Some(image) = crate::large::thumbnail(path, max_side, cancel)? {
+        return Ok(image);
+    }
+    if cancel.load(Ordering::Relaxed) {
+        return Err("已取消".into());
+    }
+    // Formats without a safe scaled WIC or row decoder use a strictly bounded
+    // fallback. This never allocates a full-resolution buffer above 64 MiB.
+    let input = Cancellable {
+        file: File::open(path).map_err(error_text)?,
+        cancel,
+    };
+    let format = image::ImageFormat::from_path(path).map_err(error_text)?;
+    let mut reader = ImageReader::with_format(std::io::BufReader::new(input), format);
+    let mut limits = image::Limits::default();
+    limits.max_alloc = Some(THUMBNAIL_DECODE_BYTES);
+    reader.limits(limits.clone());
+    let mut decoder = reader.into_decoder().map_err(error_text)?;
+    if decoder.total_bytes() > THUMBNAIL_DECODE_BYTES {
+        return Err("此格式的图片过大，已跳过缩略图解码".into());
+    }
+    limits.reserve(decoder.total_bytes()).map_err(error_text)?;
+    decoder.set_limits(limits).map_err(error_text)?;
+    let image = DynamicImage::from_decoder(decoder)
+        .map_err(error_text)?
+        .thumbnail(max_side.clamp(1, 128) as u32, max_side.clamp(1, 128) as u32)
+        .into_rgba8();
+    if cancel.load(Ordering::Relaxed) {
+        return Err("已取消".into());
+    }
+    Ok(image)
+}
+
 fn check_size((width, height): (u32, u32), max_side: usize) -> Result<(), String> {
     if width == 0 || height == 0 {
         return Err("图片尺寸无效".into());
@@ -675,6 +838,61 @@ mod tests {
         assert_eq!(q.take_job().unwrap().id, 99);
         assert_eq!(q.take_job().unwrap().path, PathBuf::from("1"));
         assert!(q.take_job().is_none());
+    }
+
+    #[test]
+    fn thumbnail_cache_is_bounded_and_navigation_preloads_stay_ahead() {
+        let mut cache = ThumbnailCache::default();
+        for index in 0..=THUMBNAIL_CACHE_ITEMS {
+            cache.insert(
+                CacheKey {
+                    path: format!("{index}").into(),
+                    modified: SystemTime::UNIX_EPOCH,
+                    bytes: 1,
+                },
+                Arc::new(RgbaImage::new(2, 2)),
+            );
+        }
+        assert_eq!(cache.0.len(), THUMBNAIL_CACHE_ITEMS);
+        assert_eq!(cache.0.front().unwrap().0.path, PathBuf::from("256"));
+        assert_eq!(cache.0.back().unwrap().0.path, PathBuf::from("1"));
+
+        let loader = Loader(Arc::new(Shared::default()));
+        loader.thumbnail(10, "thumb.png".into());
+        loader.prefetch(vec!["next.png".into()]);
+        loader.load(11, "current.png".into(), ChannelMode::Rgba, 1024);
+        let mut queue = loader.0.queue.lock().unwrap();
+        assert_eq!(queue.take_job().unwrap().id, 11);
+        assert_eq!(queue.take_job().unwrap().path, PathBuf::from("next.png"));
+        queue.running.clear();
+        assert_eq!(queue.take_job().unwrap().id, 10);
+
+        drop(queue);
+        let loader = Loader(Arc::new(Shared::default()));
+        loader.thumbnail(20, "same.png".into());
+        let running_thumb = loader.0.queue.lock().unwrap().take_job().unwrap();
+        loader.cancel(20);
+        loader.load(21, "same.png".into(), ChannelMode::Rgba, 1024);
+        assert!(running_thumb.cancelled());
+        assert_eq!(
+            loader.0.queue.lock().unwrap().take_job().unwrap().id,
+            21,
+            "foreground image decoding must not wait behind its thumbnail"
+        );
+    }
+
+    #[test]
+    fn navigating_to_running_preload_preserves_its_decode() {
+        let loader = Loader(Arc::new(Shared::default()));
+        loader.prefetch(vec!["next.png".into()]);
+        let running = loader.0.queue.lock().unwrap().take_job().unwrap();
+        loader.load(50, "next.png".into(), ChannelMode::Rgba, 8192);
+        loader.prefetch(vec!["another.png".into()]);
+        assert!(!running.cancelled());
+        let mut q = loader.0.queue.lock().unwrap();
+        assert!(q.take_job().is_none());
+        q.running.clear();
+        assert_eq!(q.take_job().unwrap().id, 50);
     }
 
     #[test]

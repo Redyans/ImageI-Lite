@@ -10,6 +10,7 @@ mod tiles;
 mod wic;
 use compare::{Comparison, Mode};
 use std::{
+    collections::{HashMap, HashSet, VecDeque},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -103,6 +104,15 @@ struct Slot {
     error: Option<String>,
 }
 
+struct ThumbnailTexture {
+    path: PathBuf,
+    texture: TextureHandle,
+    bytes: usize,
+}
+
+const THUMBNAIL_TEXTURE_BYTES: usize = 8 << 20;
+const THUMBNAIL_TEXTURE_ITEMS: usize = 128;
+
 impl Slot {
     fn size(&self) -> egui::Vec2 {
         if self.dimensions.0 > 0 {
@@ -161,12 +171,23 @@ struct ImageApp {
     settings_open: bool,
     settings_page: SettingsPage,
     about_open: bool,
+    thumbnail_center: Option<usize>,
+    thumbnail_window: Vec<usize>,
+    thumbnail_requests: HashMap<PathBuf, u64>,
+    thumbnail_failures: HashSet<PathBuf>,
+    thumbnail_textures: VecDeque<ThumbnailTexture>,
+    thumbnail_texture_bytes: usize,
 }
 
 impl ImageApp {
     #[cfg(test)]
     fn new(ctx: &Context, paths: Vec<PathBuf>) -> Self {
-        Self::with_settings(ctx, paths, settings::Store::default())
+        let isolated = std::env::temp_dir().join(format!(
+            "imagei-test-{}-{:?}.json",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        Self::with_settings(ctx, paths, settings::Store::isolated(isolated))
     }
 
     fn with_settings(ctx: &Context, paths: Vec<PathBuf>, settings: settings::Store) -> Self {
@@ -201,6 +222,12 @@ impl ImageApp {
             settings_open: false,
             settings_page: SettingsPage::General,
             about_open: false,
+            thumbnail_center: None,
+            thumbnail_window: Vec::new(),
+            thumbnail_requests: HashMap::new(),
+            thumbnail_failures: HashSet::new(),
+            thumbnail_textures: VecDeque::new(),
+            thumbnail_texture_bytes: 0,
         };
         app.notice = app.settings.notice.clone().unwrap_or_default();
         if platform::startup::status() == Ok(platform::startup::State::Stale) {
@@ -242,6 +269,10 @@ impl ImageApp {
     fn comparing(&self) -> bool {
         self.slots.len() > 1
     }
+
+    fn thumbnail_strip_visible(&self) -> bool {
+        self.settings.thumbnail_strip && !self.comparing() && self.files.len() > 1
+    }
     fn active(&self) -> &Slot {
         &self.slots[self.selected]
     }
@@ -255,6 +286,7 @@ impl ImageApp {
         if let Some(id) = self.scan.take() {
             self.loader.cancel(id);
         }
+        self.clear_thumbnails();
         for slot in &self.slots {
             if let Some(id) = slot.request {
                 self.loader.cancel(id);
@@ -286,6 +318,12 @@ impl ImageApp {
             self.loader.cancel(old);
         }
         slot.error = None;
+        // Invalidate both halves of a preempted request, even if its result
+        // is already queued. The next layout will resubmit it if still visible.
+        if let Some(old) = self.thumbnail_requests.remove(&path) {
+            self.loader.cancel(old);
+            self.thumbnail_window.clear();
+        }
         self.loader.load(id, path, slot.channel, self.max_side);
     }
 
@@ -340,8 +378,29 @@ impl ImageApp {
         }
         let index = (self.current.unwrap_or(0) as isize + delta)
             .rem_euclid(self.files.len() as isize) as usize;
-        self.current = Some(index);
+        self.show_file(index, delta);
+    }
+
+    fn select_file(&mut self, index: usize) {
+        if self.comparing() || self.files.is_empty() || index >= self.files.len() {
+            return;
+        }
+        let current = self.current.unwrap_or(index);
+        let forward = (index + self.files.len() - current) % self.files.len();
+        let backward = (current + self.files.len() - index) % self.files.len();
+        self.show_file(index, if forward <= backward { 1 } else { -1 });
+    }
+
+    fn show_file(&mut self, index: usize, direction: isize) {
+        if index >= self.files.len() {
+            return;
+        }
+        self.thumbnail_center = None;
         let path = self.files[index].clone();
+        if self.current == Some(index) && self.slots[0].path.as_ref() == Some(&path) {
+            return;
+        }
+        self.current = Some(index);
         self.last_single = Some(path.clone());
         if let Some(image) = self.slots[0].image.as_ref() {
             self.previous = Some((
@@ -353,7 +412,113 @@ impl ImageApp {
         }
         self.slots[0].view = View::default();
         self.replace(0, Some(path));
-        self.prefetch(delta);
+        self.prefetch(direction);
+    }
+
+    fn clear_thumbnails(&mut self) {
+        for (_, id) in self.thumbnail_requests.drain() {
+            self.loader.cancel(id);
+        }
+        self.thumbnail_center = None;
+        self.thumbnail_window.clear();
+        self.thumbnail_failures.clear();
+        self.thumbnail_textures.clear();
+        self.thumbnail_texture_bytes = 0;
+    }
+
+    fn sync_thumbnail_requests(&mut self, indices: &[usize]) {
+        if self.thumbnail_window == indices {
+            return;
+        }
+        self.thumbnail_window.clear();
+        self.thumbnail_window.extend_from_slice(indices);
+        let desired: HashSet<_> = indices.iter().map(|&i| &self.files[i]).collect();
+        self.thumbnail_failures.retain(|p| desired.contains(p));
+        self.thumbnail_requests.retain(|path, &mut id| {
+            if desired.contains(path) {
+                true
+            } else {
+                self.loader.cancel(id);
+                false
+            }
+        });
+        for &index in indices {
+            let path = &self.files[index];
+            if self.thumbnail_failures.contains(path)
+                || self.thumbnail_requests.contains_key(path)
+                || self
+                    .thumbnail_textures
+                    .iter()
+                    .any(|thumb| &thumb.path == path)
+            {
+                continue;
+            }
+            let path = path.clone();
+            let id = self.id();
+            self.thumbnail_requests.insert(path.clone(), id);
+            self.loader.thumbnail(id, path);
+        }
+    }
+
+    fn cache_thumbnail(
+        &mut self,
+        ctx: &Context,
+        id: u64,
+        path: PathBuf,
+        pixels: Arc<image::RgbaImage>,
+    ) {
+        let bytes = pixels.as_raw().len();
+        let colors = egui::ColorImage::from_rgba_unmultiplied(
+            [pixels.width() as usize, pixels.height() as usize],
+            pixels.as_raw(),
+        );
+        let texture = ctx.load_texture(format!("thumbnail-{id}"), colors, TextureOptions::LINEAR);
+        if let Some(index) = self
+            .thumbnail_textures
+            .iter()
+            .position(|thumbnail| thumbnail.path == path)
+        {
+            if let Some(old) = self.thumbnail_textures.remove(index) {
+                self.thumbnail_texture_bytes =
+                    self.thumbnail_texture_bytes.saturating_sub(old.bytes);
+            }
+        }
+        self.thumbnail_texture_bytes += bytes;
+        self.thumbnail_textures.push_front(ThumbnailTexture {
+            path,
+            texture,
+            bytes,
+        });
+        while self.thumbnail_texture_bytes > THUMBNAIL_TEXTURE_BYTES
+            || self.thumbnail_textures.len() > THUMBNAIL_TEXTURE_ITEMS
+        {
+            let Some(old) = self.thumbnail_textures.pop_back() else {
+                break;
+            };
+            self.thumbnail_texture_bytes = self.thumbnail_texture_bytes.saturating_sub(old.bytes);
+        }
+    }
+
+    fn thumbnail_texture(&mut self, file: usize) -> Option<TextureHandle> {
+        let path = self.files[file].as_path();
+        let index = self
+            .thumbnail_textures
+            .iter()
+            .position(|thumbnail| thumbnail.path == path)?;
+        let thumbnail = self.thumbnail_textures.remove(index)?;
+        let texture = thumbnail.texture.clone();
+        self.thumbnail_textures.push_front(thumbnail);
+        Some(texture)
+    }
+
+    fn set_thumbnail_strip(&mut self, shown: bool) {
+        self.notice = match self.settings.set_thumbnail_strip(shown) {
+            Ok(()) => self.settings.notice.clone().unwrap_or_default(),
+            Err(error) => format!("缩略图栏设置暂未保存 · {error}"),
+        };
+        if !shown {
+            self.clear_thumbnails();
+        }
     }
 
     fn neighbors(&self, delta: isize) -> Vec<PathBuf> {
@@ -436,6 +601,20 @@ impl ImageApp {
                     }
                     break;
                 }
+                Event::Thumbnail(id, path, result) => {
+                    if self.thumbnail_requests.get(&path) != Some(&id) {
+                        continue;
+                    }
+                    self.thumbnail_requests.remove(&path);
+                    match result {
+                        Ok(image) => self.cache_thumbnail(ctx, id, path, image),
+                        Err(error) if error != "已取消" => {
+                            self.thumbnail_failures.insert(path);
+                        }
+                        Err(_) => self.thumbnail_window.clear(),
+                    }
+                    break;
+                }
                 Event::Image(id, result) => {
                     let Some(slot) = self.slots.iter_mut().find(|s| s.request == Some(id)) else {
                         continue;
@@ -498,6 +677,10 @@ impl ImageApp {
             first.get_or_insert(i);
             self.replace(i, Some(path));
             cursor = i + 1;
+        }
+        if self.comparing() && !self.files.is_empty() {
+            self.clear_thumbnails();
+            self.loader.prefetch(Vec::new());
         }
         if let Some(index) = first {
             self.selected = index;
