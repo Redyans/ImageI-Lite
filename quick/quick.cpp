@@ -22,6 +22,7 @@
 #include <optional>
 #include <string>
 #include <thread>
+#include "reader.h"
 
 extern "C" int quick_decode(const wchar_t*, int, int, int, int, unsigned char**, int*, int*, int*);
 extern "C" int quick_animation(const wchar_t*, int, unsigned char**, int*, int*);
@@ -38,7 +39,7 @@ constexpr int follow = 1, blur = 2, light = 4, cached = 8, systemTheme = 16;
 enum : UINT {
     keyEvent = WM_APP + 21, selectionReady, imageReady, trayEvent, stopEvent, videoEvent
 };
-constexpr UINT_PTR selectionTimer = 94, frameTimer = 95;
+constexpr UINT_PTR selectionTimer = 94, frameTimer = 95, raiseTimer = 96;
 constexpr size_t maxBytes = 32 * 1024 * 1024;
 constexpr int maxSide = 2560;
 
@@ -239,8 +240,8 @@ bool localDrive(const wstring& path) {
     auto drive = GetDriveTypeW(root);
     return drive == DRIVE_FIXED || drive == DRIVE_REMOVABLE || drive == DRIVE_RAMDISK;
 }
-bool localFile(const wstring& path, WIN32_FILE_ATTRIBUTE_DATA& attrs) {
-    constexpr DWORD skip = FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT |
+bool localEntry(const wstring& path, WIN32_FILE_ATTRIBUTE_DATA& attrs) {
+    constexpr DWORD skip = FILE_ATTRIBUTE_REPARSE_POINT |
         FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS | FILE_ATTRIBUTE_RECALL_ON_OPEN;
     return localDrive(path) && GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &attrs) &&
         !(attrs.dwFileAttributes & skip);
@@ -261,7 +262,11 @@ bool canAnimate(PCWSTR ext) {
     return !_wcsicmp(ext, L".gif") || !_wcsicmp(ext, L".png") ||
            !_wcsicmp(ext, L".apng") || !_wcsicmp(ext, L".webp");
 }
+bool readOnlyPreview(const wstring& path) {
+    return quick_read::isText(path) || quick_archive::supports(path);
+}
 bool previewable(const wstring& path) {
+    if (readOnlyPreview(path)) return true;
     auto dot = path.rfind(L'.');
     if (dot == wstring::npos || dot + 7 < path.size()) return false;
     const auto* ext = path.c_str() + dot;
@@ -292,6 +297,7 @@ using Image = std::shared_ptr<Bitmap>;
 struct Result {
     Request request;
     Image image;
+    std::shared_ptr<quick_read::Content> content;
 };
 struct Pixels {
     unsigned char* data{};
@@ -367,6 +373,12 @@ class Pipeline {
         while (selections.take(query)) {
             if (query.id != selectionId) continue;
             query.path = selectedPath(query);
+            // Reject unknown regular files here, without touching disk in the hook or UI.
+            if (!query.path.empty() && !previewable(query.path)) {
+                WIN32_FILE_ATTRIBUTE_DATA attrs{};
+                if (!localEntry(query.path, attrs) || !(attrs.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
+                    query.path.clear();
+            }
             if (query.id == selectionId) post(std::move(query));
         }
     }
@@ -396,7 +408,19 @@ class Pipeline {
             if (job.nextFrame) {
                 // A stream already owns the file. Do not query or cache it per frame.
                 image = decode(job);
-            } else if (localFile(job.path, attrs) && job.id == imageId) {
+            } else if (localEntry(job.path, attrs) && job.id == imageId) {
+                const bool folder = (attrs.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+                if (folder || readOnlyPreview(job.path)) {
+                    if (!job.cacheOnly) {
+                        auto content = quick_read::load(job.path, folder, imageId, job.id);
+                        post(Result{std::move(job), {}, std::move(content)});
+                    }
+                    continue;
+                }
+                if (!previewable(job.path)) {
+                    if (!job.cacheOnly) post(Result{std::move(job), {}});
+                    continue;
+                }
                 auto found = std::find_if(cache.begin(), cache.end(),
                     [&](auto& item) { return item.matches(job, attrs); });
                 if (found != cache.end()) image = found->image;
@@ -438,7 +462,7 @@ public:
     void load(Request query, bool preferCache) {
         query.id = ++imageId;
         quick_cancel_decode();
-        if (preferCache && query.page == 0 && query.exposure == 0) {
+        if (preferCache && previewable(query.path) && !readOnlyPreview(query.path) && query.page == 0 && query.exposure == 0) {
             if (!thumbnail.joinable()) thumbnail = std::thread([this] { decodeLoop(low); });
             auto thumbnailRequest = query;
             thumbnailRequest.cacheOnly = true;
@@ -525,7 +549,7 @@ struct Video {
             return;
         }
         WIN32_FILE_ATTRIBUTE_DATA attrs{};
-        if (!localFile(path, attrs)) { failed = true; return; }
+        if (!localEntry(path, attrs) || (attrs.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) { failed = true; return; }
         if (!library) library = LoadLibraryExW(L"mfplay.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
         auto create = library ? reinterpret_cast<decltype(&MFPCreateMediaPlayer)>(
             GetProcAddress(library, "MFPCreateMediaPlayer")) : nullptr;
@@ -627,6 +651,8 @@ Slice visibleSlice(int origin, int extent, int source, int start, int end) {
     return {origin + a, b - a, first, last - first};
 }
 
+#include "reader_view.h"
+
 class Preview {
 public:
     bool service{};
@@ -640,6 +666,7 @@ public:
     Video video;
     BackBuffer buffer;
     Image image, pending;
+    ReaderView reader;
     Request animation;
     bool paused{}, due{}, office{};
     wstring path;
@@ -683,6 +710,7 @@ public:
         PostMessageW(window, picked == 1 ? stopEvent : WM_NULL, 0, 0);
     }
     void reset() {
+        reader.resetPosition();
         zoom = 1.; offsetX = offsetY = 0;
         dragging = draggingWindow = dragMoved = overClose = false;
         if (GetCapture() == window) ReleaseCapture();
@@ -716,6 +744,8 @@ public:
     void hide() {
         stopAnimation();
         KillTimer(window, selectionTimer);
+        KillTimer(window, raiseTimer);
+        reader = {};
         previewActive = useExposure = false;
         if (foreground) UnhookWinEvent(foreground);
         if (selection) UnhookWinEvent(selection);
@@ -743,7 +773,7 @@ public:
     }
     void reload(bool keep) {
         stopAnimation();
-        if (!keep) image.reset();
+        if (!keep) { image.reset(); reader = {}; }
         loading = true;
         full = false;
         auto rect = canvas();
@@ -751,17 +781,27 @@ public:
         pipeline.load({0, path, side, page, exposure}, !keep && page == 0 && exposure == 0 && (flags & cached));
         repaint();
     }
+    // Explorer keeps keyboard focus, even if its own window is pinned.
+    // Reassert after shell activation settles, never from a repeating poll.
+    void raise(bool opening = false) {
+        if (!previewActive) return;
+        SetWindowPos(window, HWND_TOPMOST, 0, 0, 0, 0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOOWNERZORDER |
+            (opening ? SWP_SHOWWINDOW : 0) | (service || !opening ? SWP_NOACTIVATE : 0));
+        if (opening) SetTimer(window, raiseTimer, 120, nullptr);
+    }
     void show(wstring file) {
         requesting = false;
-        if (file.empty() || !previewable(file)) { hide(); return; }
-        if (path == file) return;
+        if (file.empty()) { hide(); return; }
+        if (path == file) { raise(); return; }
         // Switching while an earlier video is still starting must never
         // let its completion message control playback for this selection.
         video.stop();
         reset();
         path = std::move(file);
         page = exposure = residual = 0; pages = 1;
-        const auto* ext = path.c_str() + path.rfind(L'.');
+        const auto dot = path.rfind(L'.');
+        const auto* ext = dot == wstring::npos ? L"" : path.c_str() + dot;
         office = isOffice(ext);
         pdf = office || !_wcsicmp(ext, L".pdf") || !_wcsicmp(ext, L".ai");
         movie = isMovie(ext);
@@ -784,9 +824,7 @@ public:
         SetWindowTextW(window, (name + L" · Image I Lite 快速预览").c_str());
         previewActive = true;
         reload(false);
-        if (service) SetWindowPos(window, HWND_TOPMOST, 0, 0, 0, 0,
-            SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOMOVE | SWP_NOSIZE);
-        else ShowWindow(window, SW_SHOW);
+        raise(true);
     }
     static void CALLBACK onEvent(HWINEVENTHOOK, DWORD event, HWND source, LONG, LONG, DWORD, DWORD) {
         HWND hwnd = target;
@@ -794,14 +832,8 @@ public:
         auto* app = reinterpret_cast<Preview*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
         if (!app || !app->owner) return;
         if (event == EVENT_SYSTEM_FOREGROUND) {
-            if (source != app->owner && source != hwnd) {
-                if (app->flags & blur) app->hide();
-                else SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0,
-                                  SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-            } else if (source == app->owner) {
-                SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0,
-                             SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-            }
+            if (source != app->owner && source != hwnd && (app->flags & blur)) app->hide();
+            else app->raise();
         } else if (source && (source == app->view || IsChild(app->view, source))) {
             SetTimer(hwnd, selectionTimer, 36, nullptr);
         }
@@ -833,6 +865,16 @@ public:
             return;
         }
         if (full) return;
+        if (!result.request.cacheOnly) raise();
+        if (result.content) {
+            reader.data = std::move(result.content);
+            image.reset();
+            movie = office = pdf = hdr = loading = false;
+            useExposure = false;
+            full = true;
+            repaint();
+            return;
+        }
         if (!result.request.cacheOnly) {
             loading = false;
             full = bool(result.image);
@@ -856,13 +898,15 @@ public:
         if (!previewActive || (service && (frame != owner || frame != GetForegroundWindow() ||
             focusedView(frame) != view))) return;
         if (vk == VK_ESCAPE) hide();
-        else if (vk == VK_RETURN && !requesting && previewable(path)) {
+        else if (vk == VK_RETURN && !requesting && (previewable(path) || reader.isFolder())) {
             // Keep the path alive across deactivation and potential WM_ACTIVATE.
             auto file = path;
+            const bool directory = reader.isFolder();
             hide();
             SHELLEXECUTEINFOW open{sizeof(open)};
             open.fMask = SEE_MASK_NOASYNC;
             open.lpFile = file.c_str();
+            if (directory) open.lpVerb = L"explore";
             open.nShow = SW_SHOWNORMAL;
             ShellExecuteExW(&open);
         } else if (arrow(vk) && (flags & follow) && owner) {
@@ -873,6 +917,10 @@ public:
         }
     }
     void wheel(int delta, POINT point, bool control) {
+        if (reader.data) {
+            if (reader.wheel(delta, control)) repaint();
+            return;
+        }
         if (movie && video.player) return;
         if (pdf && !control) {
             residual -= delta;
@@ -897,7 +945,7 @@ public:
         if (PtInRect(&close, point)) { hide(); return; }
         auto area = canvas();
         if (!PtInRect(&area, point)) {
-            if (movie && point.y >= area.bottom) {
+            if (movie && !loading && point.y >= area.bottom) {
                 video.toggle(window, area, path);
                 repaint();
                 return;
@@ -907,6 +955,10 @@ public:
             ClientToScreen(window, &last);
             SetCapture(window);
             return;
+        }
+        if (reader.data) {
+            reader.down(point);
+            if (reader.move(point)) repaint();
         }
         dragging = true;
         last = point;
@@ -941,6 +993,10 @@ public:
         if (!dx && !dy) return;
         last = point;
         dragMoved = true;
+        if (reader.data) {
+            if (reader.move(point)) repaint();
+            return;
+        }
         offsetX += dx; offsetY += dy;
         repaint();
     }
@@ -950,7 +1006,7 @@ public:
         dragging = false;
         ReleaseCapture();
         if (!dragMoved && animation.id) toggleFrame();
-        if (!dragMoved && movie) {
+        if (!dragMoved && movie && !loading) {
             video.toggle(window, canvas(), path);
             repaint();
         }
@@ -1000,7 +1056,8 @@ public:
         }
         text(dc, top, path.substr(path.find_last_of(L"/\\") + 1), theme.ink);
         text(dc, closeBox(), L"×", overClose ? theme.error : theme.ink, DT_CENTER);
-        if (image) drawPhoto(dc, area);
+        if (reader.data) reader.draw(dc, area, theme, GetDpiForWindow(window));
+        else if (image) drawPhoto(dc, area);
         else if (!video.player) text(dc, area, loading ? L"正在加载预览…" :
                 (movie ? L"未取得视频封面，点击画面尝试播放" :
                  office ? L"无法读取文档内容，请检查文件是否加密或损坏" :
@@ -1010,7 +1067,8 @@ public:
         bottom.right -= px(14);
         auto help = bottom;
         wstring message;
-        if (animation.id) message = paused ? L"已暂停    点击继续播放" : L"动图播放中    点击暂停";
+        if (reader.data) message = reader.status();
+        else if (animation.id) message = paused ? L"已暂停    点击继续播放" : L"动图播放中    点击暂停";
         else if (pdf) message = wstring(office ? L"内容预览    第 " : L"第 ") + std::to_wstring(page + 1) + L" / " + std::to_wstring(pages) +
                            L" 页    滚轮翻页    Ctrl + 滚轮缩放";
         else if (movie) message = video.failed ? L"Windows 无法播放此视频，按 Enter 用默认应用打开" :
@@ -1022,7 +1080,7 @@ public:
         if (all.right > px(720)) {
             help.left = bottom.right - px(264);
             bottom.right = help.left - px(12);
-            text(dc, help, L"Enter 打开文件    空格 / Esc 关闭", theme.muted, DT_RIGHT);
+            text(dc, help, L"Enter 打开    空格 / Esc 关闭", theme.muted, DT_RIGHT);
         }
         text(dc, bottom, message, video.failed ? theme.error : theme.accent);
         SelectObject(dc, old);
@@ -1051,6 +1109,7 @@ LRESULT CALLBACK procedure(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
             if (!app->service && !(l & (1u << 30)) && bareKey()) app->key(static_cast<DWORD>(w), nullptr);
             return 0;
         case WM_TIMER:
+            if (w == raiseTimer) { KillTimer(hwnd, raiseTimer); app->raise(); }
             if (w == frameTimer) app->frameDue();
             if (w == selectionTimer) {
                 KillTimer(hwnd, selectionTimer);
@@ -1132,7 +1191,7 @@ int run(PCWSTR initial, int flags) {
     cls.hIcon = app.icon = LoadIconW(instance, MAKEINTRESOURCEW(1));
     if (!RegisterClassExW(&cls)) return 1;
     DWORD style = app.service ? WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE : WS_EX_APPWINDOW;
-    auto hwnd = app.window = CreateWindowExW(style, cls.lpszClassName, L"Image I Lite 快速预览",
+    auto hwnd = app.window = CreateWindowExW(style | WS_EX_TOPMOST, cls.lpszClassName, L"Image I Lite 快速预览",
          WS_POPUP | WS_CLIPCHILDREN, 0, 0, 0, 0, nullptr, nullptr, instance, nullptr);
     if (!hwnd) return 2;
     app.pipeline.bind(hwnd);
@@ -1166,6 +1225,33 @@ int run(PCWSTR initial, int flags) {
     return status;
 }
 } // namespace
+
+extern "C" int quick_archive_list(uintptr_t section) {
+    using namespace quick_archive;
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
+    try {
+        worker::View view(reinterpret_cast<HANDLE>(section));
+        auto p = view.p;
+        if (!p || p->version != worker::version || p->path[32767]) return 1;
+        const wstring file = p->path;
+        WIN32_FILE_ATTRIBUTE_DATA attrs{};
+        if (!supports(file) || !localEntry(file, attrs) || (attrs.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
+            return 2;
+        std::atomic<unsigned> generation{1};
+        auto result = quick_archive::list(file, generation, 1);
+        if (result.items.size() > quick_archive::detail::maxItems || result.note.size() >= 128) return 3;
+        wcscpy_s(p->note, result.note.c_str());
+        p->count = DWORD(result.items.size());
+        for (DWORD i = 0; i < p->count; ++i) {
+            const auto& item = result.items[i];
+            if (item.name.size() >= 514) return 4;
+            wcscpy_s(p->entries[i].name, item.name.c_str());
+            p->entries[i].size = item.size;
+            p->entries[i].folder = item.folder;
+        }
+        return 0;
+    } catch (...) { return 5; }
+}
 
 extern "C" int quick_running() {
     HWND window = FindWindowW(listenerClass, nullptr);

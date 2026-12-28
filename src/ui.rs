@@ -439,6 +439,9 @@ impl ImageApp {
                             if item(ui, "快速预览文件…", "") {
                                 self.pick_preview(ctx);
                             }
+                            if item(ui, "快速预览文件夹…", "") {
+                                self.pick_preview_folder(ctx);
+                            }
                             ui.separator();
                             if item(ui, "退出", "Alt+F4") {
                                 ctx.send_viewport_cmd(ViewportCommand::Close);

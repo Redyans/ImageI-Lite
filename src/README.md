@@ -16,6 +16,8 @@
 | 超大图片和高清块 | [large.rs](large.rs) 的 `open`、`preview`、`Source::region` 和 [tiles.rs](tiles.rs) 的 `Tiles` | BMP、TIFF 在 `large.rs`，PSD、TGA、DDS 在 [asset.rs](asset.rs)，系统解码在 [wic.rs](wic.rs) |
 | Explorer 缩略图 | [shell.rs](shell.rs) 的 `configure`、`attach`、`detach` 和 [provider.cpp](../shell/provider.cpp) | 当前用户注册、恢复、按格式跳过第三方处理器。原生 DLL 只做参数检查、转发和位图转换 |
 | 空格预览服务 | [quick.cpp](../quick/quick.cpp) 的 `keyboard`、`focusedView`、`Pipeline`、`Preview` | [integration.rs](integration.rs) 管理启停、冲突检测和结果回传，[设置页](ui/integration.rs) 独立控制两项功能 |
+| TXT 与目录 | [reader.h](../quick/reader.h)、[reader_view.h](../quick/reader_view.h) | 后台构造受限快照，界面按行索引显示可见内容。过滤器在 [ui/integration.rs](ui/integration.rs) |
+| 压缩包 | [archive.h](../quick/archive.h)、[archive_worker.h](../quick/archive_worker.h) | ZIP / ZIP64 和 CAB 直接读目录。其他格式经 [preview.rs](preview.rs) 的内部进程参数进入 `quick_archive_list`。测试见 [archive_tests.cpp](../quick/archive_tests.cpp) |
 | 预览解码与进程间通信 | [preview.rs](preview.rs) 的 `dispatch`、`quick_decode`、`decode` 和 [channel.h](../shell/channel.h) | [media.cpp](platform/media.cpp) 提供 WinRT PDF、视频、D2D SVG、系统缓存和隔离解码接口 |
 | JXL、JXR、QOI 和 RAW | [formats.rs](formats.rs)、[wic.rs](wic.rs)、[camera.rs](camera.rs) | QOI 走 image，JXL 先尝试 WIC。RAW 首选内嵌 JPEG，保留方向，无法读取时回退 WIC |
 | 游戏贴图 | [textures.rs](textures.rs)、[格式映射](textures/formats.rs)、[容器头](textures/headers.rs) | 核对采样块、首面、mip、方向和边界。原始尺寸请求使用 edge 0 |
@@ -52,6 +54,14 @@
 3. 每个宿主进程提供两个工作槽，争用最多等待 1.8 秒。匿名映射只携带受限路径、页码、曝光、尺寸和 RGBA，句柄白名单限制子进程继承。仅从已校验的本地尺寸复制，拒绝无效几何数据。解码进程由 Job 管理，缩略图与快速预览分别使用 512 和 2560 的长边上限。改协议时同步更新版本、两端参数、构建依赖和 [探针](../shell/probe.cpp)。
 4. 键盘回调只过滤按键和焦点并投递消息。活动的文件视图由 `IShellWindows` 和 `IFolderView2` 定位，选择、缓存图、较高清图各用一个只保留最新请求的队列。选择跟随通过窗口事件和一次性延时合并，空闲时无需扫描目录。取消后核对请求编号，禁止上一张图覆盖新图。系统缓存用 `SIIGBF_INCACHEONLY`，避免递归触发处理器。
 5. 扩展格式需同步检查 `preview::GROUPS`、`decode`、`quick_decode`、`quick.cpp::previewable`、设置和测试。仅预览格式不加入主窗口的 `IMAGE_EXTENSIONS`。保留对网络盘、占位文件、链接、尺寸和读取预算的检查。视频静帧优先由 Media Foundation 的 Source Reader 提取，失败时回退 WinRT。只在点击后加载 MFPlay。
+
+### 置顶预览与只读列表
+
+- `Preview::raise` 统一处理置顶。服务窗口使用 `WS_EX_NOACTIVATE`，不得从文件列表抢走焦点。显示后用一次性定时器校正层级，选择变化和首次内容完成时再确认。前台变化只按 `blur` 关闭或保持置顶。关闭要解除事件和定时器，动图每帧无需更新层级。
+- `Pipeline::decodeLoop` 以本地文件属性判断目录，优先于扩展名。例如名为 `素材.mp4` 的文件夹应按目录处理。快速预览专属格式无需修改 `preview::GROUPS`、主窗口图像数组或文件关联。只有高分辨率工作线程读取快照，旧请求通过序号取消，切换时同时清除旧画面、滚动位置、动图和视频状态。
+- `quick_read::load` 仅生成显示数据。TXT 有字节和行数上限，目录只取第一层。读取时检查取消标记。文字仅在内容、字号、DPI 或可用宽度变化时重建行索引。排版与绘制共用字宽，避免超长行省略。滚动仅重绘可见行。
+- `quick_archive::preview` 通过后缀路由 ZIP、CAB 和系统读取器。需要系统读取器时使用带内存限制的 Windows Job、匿名映射和继承句柄白名单，子进程退出后校验协议版本、计数和字符串边界。原生库只允许从 System32 解析指定格式和过滤器，禁止调用外部解压工具。压缩流、输入、记录数和超时限制详见项目 README。不要从包内条目推导本地操作路径。
+- 使用 [quick_tests.cpp](../quick/quick_tests.cpp) 在隔离桌面回归窗口顺序和焦点、三种主题和 DPI 绘制、TXT 编码、快速切换与清理。要验证系统读取器子进程，还需对正式 EXE 运行 `--preview`，检查真实包名和条目。独立归档测试直接调用解析函数，不包含子进程通信。
 
 ## 动画、文档和视频验证
 

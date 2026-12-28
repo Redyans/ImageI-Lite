@@ -6,6 +6,10 @@ impl ImageApp {
         let exts: Vec<_> = preview::GROUPS
             .iter()
             .flat_map(|(_, list)| list.iter().copied())
+            .chain([
+                "txt", "zip", "7z", "rar", "cab", "tar", "tgz", "tbz2", "txz", "tzst", "tar.gz",
+                "tar.bz2", "tar.xz", "tar.zst",
+            ])
             .collect();
         if let Some(file) = rfd::FileDialog::new()
             .set_title("快速预览文件")
@@ -14,6 +18,16 @@ impl ImageApp {
         {
             self.notice = "正在启动快速预览…".into();
             self.panel.launch_file(ctx, file);
+        }
+    }
+
+    pub(super) fn pick_preview_folder(&mut self, ctx: &Context) {
+        if let Some(folder) = rfd::FileDialog::new()
+            .set_title("快速预览文件夹")
+            .pick_folder()
+        {
+            self.notice = "正在启动快速预览…".into();
+            self.panel.launch_file(ctx, folder);
         }
     }
 
@@ -139,8 +153,12 @@ impl ImageApp {
         {
             self.panel.submit(&ctx, Action::Service(active));
         }
+        ui.label("选中文件或文件夹，按空格置顶预览。再按空格或 Esc 关闭，Enter 打开原项目。");
         ui.label(
-            "在资源管理器或桌面选中文件，按空格预览。再按空格或 Esc 关闭，Enter 用默认应用打开。",
+            RichText::new(
+                "TXT、文件夹和压缩包可滚动浏览。仅列出当前文件夹或包内目录，预览有读取上限。",
+            )
+            .color(palette().muted),
         );
         ui.label(RichText::new("文档滚轮翻页，Ctrl + 滚轮缩放。点击动图或视频可暂停和继续。视频兼容性取决于系统解码器。").color(palette().muted));
         ui.add_space(4.);
@@ -184,13 +202,22 @@ impl ImageApp {
         ui.label(
             RichText::new("只启动托盘服务。主窗口的开机启动独立设置。").color(palette().muted),
         );
-        if ui
-            .button("选取文件试用…")
-            .on_hover_text("无需开启常驻服务")
-            .clicked()
-        {
-            self.pick_preview(&ctx);
-        }
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .button("选取文件试用…")
+                .on_hover_text("无需开启常驻服务")
+                .clicked()
+            {
+                self.pick_preview(&ctx);
+            }
+            if ui
+                .button("选取文件夹试用…")
+                .on_hover_text("仅读取第一层目录")
+                .clicked()
+            {
+                self.pick_preview_folder(&ctx);
+            }
+        });
     }
 }
 

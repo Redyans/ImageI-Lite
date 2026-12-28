@@ -69,6 +69,7 @@ extern "C" {
         pages: *mut i32,
     ) -> i32;
     fn quick_run(path: *const u16, flags: i32) -> i32;
+    fn quick_archive_list(section: usize) -> i32;
     fn quick_running() -> i32;
     fn quick_stop();
 }
@@ -389,6 +390,16 @@ pub fn dispatch(args: &[OsString]) -> bool {
         return false;
     };
     match mode {
+        "--archive-list" => {
+            let code = args
+                .get(1)
+                .filter(|_| args.len() == 2)
+                .and_then(|v| v.to_str()?.parse::<usize>().ok())
+                .filter(|&section| section != 0)
+                .map(|section| unsafe { quick_archive_list(section) })
+                .unwrap_or(1);
+            std::process::exit(code);
+        }
         "--thumb-channel" => {
             let code = (|| {
                 if args.len() != 5 {

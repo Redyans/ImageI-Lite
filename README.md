@@ -1,6 +1,6 @@
 # Image I Lite
 
-当前版本 **0.5.0**，面向 Windows 10/11 x64 的中文离线看图工具，支持文件夹翻图、横向缩略图栏、最多 9 张图片对比、大图分块预览、像素取色、可选的资源管理器缩略图与空格预览。旋转、翻转和通道切换只改变预览，不会写回原图。
+当前版本 **0.6.0**，面向 Windows 10/11 x64 的中文离线看图工具，支持文件夹翻图、横向缩略图栏、最多 9 张图片对比、大图分块预览、像素取色、可选的资源管理器缩略图与空格预览。旋转、翻转和通道切换只改变预览，不会写回原图。
 
 GitHub 仓库：[Redyans/ImageI-Lite](https://github.com/Redyans/ImageI-Lite)。版本说明和发布附件以 GitHub Releases 为准，仓库保持私有。
 
@@ -14,7 +14,7 @@ GitHub 仓库：[Redyans/ImageI-Lite](https://github.com/Redyans/ImageI-Lite)。
 
 | 位置 | 功能 |
 | --- | --- |
-| 文件 | 打开图片 Ctrl+O、打开文件夹 Ctrl+Shift+O、快速预览文件 |
+| 文件 | 打开图片 Ctrl+O、打开文件夹 Ctrl+Shift+O、快速预览文件或文件夹 |
 | 编辑 | 复制路径、左右旋转、水平或垂直翻转、重置 |
 | 视图 | 单图时用方向键 ← / → 翻图，空格暂停或继续动图，勾选或关闭「缩略图栏」，0 适应窗口，F 按实际像素显示，I 切换像素取色 |
 | 对比 | Ctrl+K 选择多图、新建 2–9 个空画布、添加图片、关闭选中图片、布局和同步开关 |
@@ -38,7 +38,7 @@ GitHub 仓库：[Redyans/ImageI-Lite](https://github.com/Redyans/ImageI-Lite)。
 
 ## 资源管理器缩略图与空格预览
 
-两项功能都由用户主动开启。只想试用时，选「文件 → 快速预览文件…」即可，主窗口的看图、对比和底部悬停栏仍可独立使用。
+两项功能都由用户主动开启。只想试用时，选「文件 → 快速预览文件…」或「文件 → 快速预览文件夹…」即可，主窗口的看图、对比和底部悬停栏仍可独立使用。
 
 ### 在文件夹中显示封面
 
@@ -53,15 +53,29 @@ GitHub 仓库：[Redyans/ImageI-Lite](https://github.com/Redyans/ImageI-Lite)。
 
 | 操作 | 效果 |
 | --- | --- |
-| 在资源管理器文件列表或桌面单选文件，按空格 | 打开临时预览。编辑文件名、地址栏或文本时不触发。主窗口的 A/B 空格操作保持原样 |
+| 在资源管理器文件列表或桌面单选本地文件或文件夹，按空格 | 预览窗口置顶，键盘焦点保留在原文件列表。编辑文件名、地址栏或文本时不触发。主窗口的 A/B 空格操作保持原样 |
 | 空格、Esc、窗口 × | 关闭预览，托盘服务继续运行 |
 | 方向键或改变单选项 | 开启跟随后，预览随选中文件切换 |
-| Enter | 用 Windows 默认应用打开当前文件 |
+| Enter | 用 Windows 默认应用打开原文件，或在资源管理器打开所选文件夹。不会打开压缩包内的条目 |
 | 滚轮、拖动、双击 | 缩放、移动图像、复位。标题栏可移动窗口 |
+| TXT、文件夹、压缩包 | 滚轮、上下拖动或拖动右侧滚动条浏览。TXT 支持 Ctrl + 滚轮调整字号。双击复位 |
 | PDF、Office 文档滚轮、Ctrl + 滚轮 | 翻预览页、缩放。Office 分页可能与原件不同 |
 | 点击动图画面 | 暂停或继续。快速预览窗口按空格会关闭窗口 |
 | HDR / EXR 的加减键 | 调整预览曝光，范围为 −8 到 +8 EV |
 | 点击视频画面或底栏 | 按需播放或暂停，取帧不会自动播放 |
+
+### 文本、文件夹和压缩包
+
+以下内容仅用于空格预览和「文件」菜单的快速预览。无需更改缩略图设置、文件关联或安装解压软件。选中不同项目会取消旧请求，关窗释放当前快照。关闭「切换到其他窗口时关闭预览」后，预览仍保持置顶。默认保留切换应用时自动关闭的行为。
+
+| 项目 | 预览范围 |
+| --- | --- |
+| TXT | 识别 UTF-8、带 BOM 的 UTF-16 LE / BE、GB18030 和 GBK，尝试识别部分无 BOM 的 UTF-16。显示行号和自动换行。最多读取前 512 KiB、16,000 行。遇到二进制或无法识别的编码会提示 |
+| 文件夹 | 枚举第一层名称、类型和文件大小，先列文件夹，按名称排序。不递归、不统计子目录体积、不为目录内的文件生成缩略图。最多 2,048 项，枚举过程约 200 毫秒后停止继续读取 |
+| ZIP / ZIP64、CAB | 直接读取目录记录，目录数据最多 1 MiB。显示包内路径、类型和原始大小，不落盘解压、不运行条目 |
+| 7z、RAR、TAR、TAR.GZ、TAR.BZ2、TAR.XZ、TAR.ZST | 支持 TGZ、TBZ2、TXZ、TZST 短扩展名。依赖本机 Windows 的归档读取组件，组件缺失、加密、分卷或文件损坏时可能只能看到部分内容或提示。压缩 TAR 可能需要顺序解码部分数据以跳到下一项 |
+
+每个压缩包最多显示 2,048 项，源数据读取预算 8 MiB，读取回调检查约 350 毫秒时间预算。压缩 TAR 另有 16 MiB 的流遍历预算。遇到限额会显示提示。系统组件在按需启动的同一 EXE 子进程中运行，内存限 128 MiB，启动后最多等待约 1.5 秒。单次系统 I/O 与进程创建时间可能额外增加延迟。
 
 ### 格式和限制
 
@@ -119,13 +133,16 @@ GitHub 仓库：[Redyans/ImageI-Lite](https://github.com/Redyans/ImageI-Lite)。
 
 ## 命令行与系统设置
 
-在项目根目录运行下面任意一条 PowerShell 命令即可试用。单个文件、单个目录和多张图片与拖放共用同一套处理逻辑。主窗口在同一会话只允许一个实例，重复启动时提示已有窗口，暂不转发图片。
+以下为项目根目录的 PowerShell 示例，请按实际发布目录和本地样本路径调整。单个文件、单个目录和多张图片与拖放共用同一套处理逻辑。主窗口在同一会话只允许一个实例，重复启动时提示已有窗口，暂不转发图片。
 
 ```powershell
 .\dist\ImageI-Lite.exe ".\assets\previews\compare.png"
 .\dist\ImageI-Lite.exe ".\assets\previews"
 .\dist\ImageI-Lite.exe ".\assets\previews\side-a.png" ".\assets\previews\side-b.png"
 .\dist\ImageI-Lite.exe --preview ".\assets\previews\side-a.png"
+.\dist\ImageI-Lite.exe --preview ".\assets\previews"
+.\dist\ImageI-Lite.exe --preview "D:\样例\说明.txt"
+.\dist\ImageI-Lite.exe --preview "D:\样例\项目归档.zip"
 ```
 
 | 项目 | 当前行为与维护位置 |
@@ -135,7 +152,7 @@ GitHub 仓库：[Redyans/ImageI-Lite](https://github.com/Redyans/ImageI-Lite)。
 | 日志和缓存 | 当前不写诊断日志。图片、预读队列和图块保存在进程内存中，退出释放 |
 | 开机启动 | 「设置 → 开机启动」默认关闭。启用后在 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 写入名为 `ImageILite` 的值，内容为 `"EXE 完整路径" --autostart`。登录后打开普通窗口。移动 EXE 后可在「设置」中修复路径或关闭 |
 | 空格预览服务 | `--quick-listen` 启动独立托盘服务。可选开机启动在同一 Run 键写入 `ImageILite.QuickPreview`。移动 EXE 后请退出旧服务，修复启动项并从新版重新启动 |
-| 资源缩略图 | 启用时释放 `%LOCALAPPDATA%\ImageILite\Shell\0.5.0\ImageIThumb.dll`。注册位于 `HKCU\Software\Classes\CLSID\{D41B48D2-A0F9-4C32-8204-CB8C345E32FA}` 和各扩展名的 ShellEx 下，原值保存在 `HKCU\Software\ImageILite\ThumbnailBackup` |
+| 资源缩略图 | 启用时释放 `%LOCALAPPDATA%\ImageILite\Shell\0.6.0\ImageIThumb.dll`。注册位于 `HKCU\Software\Classes\CLSID\{D41B48D2-A0F9-4C32-8204-CB8C345E32FA}` 和各扩展名的 ShellEx 下，原值保存在 `HKCU\Software\ImageILite\ThumbnailBackup` |
 | 默认看图程序 | 「设置 → 设为默认看图应用…」或 `--register` 将应用注册到当前用户并打开 Windows 设置。具体格式由用户在系统中确认。移动 EXE 后需重新注册 |
 | 撤销文件关联注册 | `--unregister` 清理本工具的打开方式注册，缩略图及两项开机启动分别在菜单关闭。两个注册命令都会修改当前用户设置，不用于日常启动测试 |
 | 应用身份与单实例 | Windows AppUserModelID 为 `Redyans.ImageILite`。同一 Windows 会话只允许一个主进程。第二次启动会提示，暂不向已运行窗口转发待打开图片 |
@@ -173,7 +190,11 @@ cargo test --locked --offline
 ```bat
 cl /nologo /std:c++17 /utf-8 /EHsc /MT /O2 quick\quick_tests.cpp /Fotarget\quick_tests.obj /Fetarget\quick_tests.exe /link user32.lib shell32.lib gdi32.lib msimg32.lib ole32.lib oleaut32.lib uuid.lib advapi32.lib
 target\quick_tests.exe
+cl /nologo /std:c++17 /utf-8 /EHsc /MT /O2 quick\archive_tests.cpp /Fotarget\archive_tests.obj /Fetarget\archive_tests.exe
+target\archive_tests.exe
 ```
+
+可给 `target\quick_tests.exe` 依次传入本地 TXT、文件夹和 ZIP 的三个不同绝对路径。程序在隔离桌面中依次显示这三项，首轮单列，随后各重复 21 次并输出中位数、P95 和最大耗时。计时从提交路径到 GDI 完成绘制。可给 `target\archive_tests.exe` 传入实际压缩包路径校验条目名和大小。
 
 找不到 `rc.exe` 时，检查 Windows SDK 或将环境变量 `RC` 设为资源编译器完整路径。修改图标时先运行 [生成脚本](assets/generate-icon.ps1) 更新 ICO 和 PNG。[build.rs](build.rs) 嵌入 EXE 图标和版本信息，`application_icon` 嵌入窗口 PNG，标题栏标记由 `ui.rs` 的 `brand` 单独绘制。
 
@@ -198,12 +219,37 @@ $exe.Length
 
 | 版本 | 发布文件 | 字节数 | 验证 | 签名 |
 | --- | --- | ---: | --- | --- |
+| 0.6.0 | 单文件 `ImageI-Lite.exe` | 11,969,536 | 109 项测试及两组原生测试通过，Cargo.lock 已锁定 | 未签名 |
 | 0.5.0 | 单文件 `ImageI-Lite.exe` | 11,912,192 | 109 项测试及原生测试通过，Cargo.lock 已锁定 | 未签名 |
 | 0.4.0 | 单文件 `ImageI-Lite.exe` | 9,120,768 | 71 项测试及原生测试通过，Cargo.lock 已锁定 | 未签名 |
 | 0.3.1 | 单文件 `ImageI-Lite.exe` | 8,066,048 | 52 项测试通过，Cargo.lock 已锁定 | 未签名 |
 | 0.3.0 | 单文件 `ImageI-Lite.exe` | 8,064,512 | 50 项测试通过，Cargo.lock 已锁定 | 未签名 |
 | 0.2.0 | GitHub Release 附件 `ImageI-Lite.exe` | 7,931,904 | 39 项测试通过，Cargo.lock 已锁定 | 未签名 |
 | 0.1.0 | 旧版历史记录 | 7,694,848 | Cargo.lock 已锁定 | 未签名 |
+
+### 0.6.0
+
+2026-12-28 构建，Windows 10/11 x64，单 EXE 便携版。无需安装，离线运行，无广告。可直接从「文件 → 快速预览文件…」或「快速预览文件夹…」试用。
+
+**置顶与新内容**
+
+- 修复预览被资源管理器遮挡的问题。空格预览保持置顶，键盘焦点留在文件列表。开启「切换到其他窗口时关闭预览」后，切换应用仍会关闭预览。关闭该选项后，预览不会因切换窗口自动取消置顶。
+- 单选 TXT、文件夹或压缩包后按空格。滚轮和拖动浏览，双击复位。TXT 支持行号、自动换行和 Ctrl + 滚轮调字号。Enter 打开原文件或文件夹，空格或 Esc 关闭。
+- TXT 最多读取前 512 KiB、16,000 行。文件夹只列第一层。文件夹和压缩包最多各显示 2,048 项，超过限制时显示提示。切换取消旧任务，滚动只绘制可见行，不扫描子目录，不解压到磁盘。
+- ZIP / ZIP64 和 CAB 直接读取目录。7z、RAR、TAR 及 gzip、bzip2、xz、zstd 压缩的 TAR 按需使用 Windows 归档组件，工作进程内存限 128 MiB，启动后等待约 1.5 秒。缺少组件、加密、分卷、异常编码或超出预算时可能只显示部分内容。压缩包仅列目录，不打开内部文件。
+
+**升级**
+
+- 配置格式不变，不接管 TXT、压缩包或文件夹的默认打开方式。退出旧版主窗口和旧托盘预览服务，再替换原 EXE 并从新版「设置 → 空格预览」启用。若移动了 EXE，按需修复开机启动并重新应用已有的缩略图或关联设置。
+- 文件和产品版本均为 0.6.0，EXE 大小 11,969,536 字节，约 11.42 MiB。静态 MSVC CRT，Cargo.lock 已锁定，未签名。SHA-256 为 `CA252B6033DBCE059C373D6A604234276892396CF41EA706C19D3EEC1B0908E0`。
+
+**性能与验证**
+
+- Windows 11 专业版 x64、i9-10900，1920 × 1044 预览窗口。原生测试在同一进程内按顺序切换 17,055,899 字节 TXT、2,251 项文件夹和 30,000 项 ZIP。预热一轮后各测 21 次，从提交路径到 GDI 绘制完成，中位数依次为 11.78、10.30、9.14 毫秒，P95 分别为 16.40、15.58、17.09 毫秒。未计入按键、读取资源管理器选区及启动进程的时间。
+- 正式 EXE 在隔离桌面独立启动，TXT、目录、ZIP、7z、RAR、TAR.GZ、CAB 和发布目录 TXT 共 8 组均位于已有置顶窗口上方，均正常退出。复测创建进程至窗口内容可读为 78–609 毫秒，预览进程工作集 14.76–15.69 MiB，峰值最高 17.21 MiB，不含短时归档子进程。各观察 2.5 秒，未测出空闲 CPU 时间增加。首次测试仅创建进程曾耗时 1.47 秒，未清系统缓存。中文空格目录副本主窗口出现耗时 328 毫秒，工作集 134.75 MiB。
+- 离线构建、格式和编译检查、109 项 Rust 测试、两组 MSVC 测试通过。覆盖置顶和焦点、三种主题和模拟 DPI、编码、目录和压缩包限额、异常输入、取消和快速切换。发布目录与中文空格目录副本哈希一致，图标可提取。
+- 初次使用隔离桌面屏幕像素判断时，多组新预览和一次 QOI 读到不匹配的画面。改用 PrintWindow 读取目标窗口后，8 组新预览和连续 3 次 QOI 均通过。另验证了 PNG、JXR、JXL、PDF 与 Office 翻页、GIF / APNG / 动态 WebP 暂停和继续。
+- 未在用户桌面启停预览服务、注册扩展或更改开机设置。实际资源管理器与实体空格键、第三方置顶工具、多屏拖放、真实多档 DPI、全部主题目视、只读目录、登录启动、物理断网、Windows 10 与严格冷启动未实测。
 
 ### 0.5.0
 

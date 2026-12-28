@@ -1,5 +1,14 @@
 pub fn build() {
-    println!("cargo:rerun-if-changed=quick/quick.cpp");
+    for file in [
+        "quick.cpp",
+        "reader.h",
+        "reader_view.h",
+        "archive.h",
+        "archive_worker.h",
+        "../shell/channel.h",
+    ] {
+        println!("cargo:rerun-if-changed=quick/{file}");
+    }
     cc::Build::new()
         .cpp(true)
         .file("quick/quick.cpp")

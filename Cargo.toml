@@ -1,6 +1,6 @@
 [package]
 name = "imagei_lite"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2021"
 authors = ["Redyans"]
 description = "Offline Windows image viewer with multi-image comparison"
