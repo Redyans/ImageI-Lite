@@ -21,6 +21,16 @@ extern "C" int quick_decode(const wchar_t*, int edge, int page, int, int cache,
     *out = new unsigned char[4]{255, 0, 64, 128};
     return 1;
 }
+extern "C" int quick_animation(const wchar_t* name, int side, unsigned char** out, int* w, int* h) {
+    static thread_local int left{};
+    if (!side) { left = 0; return 0; }
+    if (name) left = 2;
+    if (!left) return 0;
+    ++calls;
+    *w = *h = 1;
+    *out = new unsigned char[4]{0, 0, 255, 255};
+    return 40 * left--;
+}
 extern "C" void quick_cancel_decode() { ++canceled; }
 extern "C" void quick_free(unsigned char* data, int w, int h) {
     assert(w == 1 && h == 1);
@@ -43,6 +53,12 @@ int main() {
     assert(!focusedView(nullptr));
     assert(previewable(L"美术 图像.HEIF") && previewable(L"a.vrm"));
     assert(previewable(L"绘画.eps") && previewable(L"maya.MB"));
+    for (auto ext : {L".JXL",L".jxr",L".qoi",L".ktx",L".KTX2",L".pvr",L".astc",
+            L".CR2",L".cr3",L".nef",L".arw",L".dng",L".raf",L".apng",L".webp",L".GIF",
+            L".docx",L".xlsx",L".pptm",L".PPT",L".xls",L".doc"}) assert(previewable(wstring(L"预览") + ext));
+    for (auto ext : {L".webm",L".WMV",L".flv",L".ts",L".m2ts",L".mpg",L".mpeg",L".3gp",L".vob",L".MXF"})
+        assert(isMovie(ext) && previewable(wstring(L"video") + ext));
+    assert(!isMovie(L".xlsx") && isOffice(L".XLSX") && canAnimate(L".PNG"));
     assert(!previewable(L"sample.max.exe") && !previewable(L"sample.bat"));
     assert(!localDrive(L"\\\\host\\share\\demo.png") && !localDrive(L"C:\\a.png:hidden"));
     auto slice = visibleSlice(-30000, 64000, 2000, 0, 800);
@@ -113,6 +129,26 @@ int main() {
         jobs.cancel();
         assert(!jobs.current(latest->request));
         assert(canceled >= 90);
+    }
+    {
+        Request first{1, L"动画.gif", 512};
+        auto one = decode(first);
+        first.nextFrame = true;
+        auto two = decode(first);
+        assert(one && two && one->delay == 80 && two->delay == 40);
+        assert(!decode(first));
+        Preview p;
+        p.window = hwnd;
+        p.animation = first;
+        p.image = one;
+        p.pending = two;
+        p.toggleFrame();
+        p.frameDue();
+        assert(p.paused && p.image == one);
+        p.toggleFrame();
+        assert(!p.paused && p.image == two && !p.pending);
+        p.stopAnimation();
+        assert(!p.animation.id);
     }
     assert(calls == frees);
     DestroyWindow(hwnd);

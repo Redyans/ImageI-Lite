@@ -21,12 +21,26 @@ pub const GROUPS: &[(&str, &[&str])] = &[
         "三维工程",
         &["max", "ma", "mb", "blend", "fbx", "obj", "glb", "vrm"],
     ),
-    ("文档与视频", &["pdf", "mp4", "mov", "m4v", "avi", "mkv"]),
+    ("游戏纹理", &["ktx", "ktx2", "pvr", "astc"]),
+    ("相机 RAW", &["cr2", "cr3", "nef", "arw", "dng", "raf"]),
+    (
+        "办公文档",
+        &[
+            "pdf", "ppt", "pptx", "pptm", "xls", "xlsx", "xlsm", "doc", "docx", "docm",
+        ],
+    ),
+    (
+        "视频",
+        &[
+            "mp4", "mov", "m4v", "avi", "mkv", "webm", "wmv", "flv", "ts", "m2ts", "mpg", "mpeg",
+            "3gp", "vob", "mxf",
+        ],
+    ),
     (
         "常用图片",
         &[
             "jpg", "jpeg", "png", "webp", "bmp", "gif", "tif", "tiff", "ico", "heic", "heif",
-            "avif",
+            "avif", "jxl", "jxr", "apng", "qoi",
         ],
     ),
 ];
@@ -70,7 +84,7 @@ fn wide(s: &OsStr) -> Vec<u16> {
     s.encode_wide().chain(Some(0)).collect()
 }
 
-fn local(path: &Path) -> Option<u64> {
+pub(crate) fn local(path: &Path) -> Option<u64> {
     let std::path::Component::Prefix(prefix) = path.components().next()? else {
         return None;
     };
@@ -208,6 +222,13 @@ fn decode(path: &Path, edge: u32, page: i32, ev: i32) -> Option<Frame> {
         || crate::loader::thumbnail_image(path, edge as usize, &AtomicBool::new(false)).ok();
     let img = match ext.as_str() {
         "pdf" => return media(path, 1, edge, page),
+        "doc" | "docx" | "docm" | "xls" | "xlsx" | "xlsm" | "ppt" | "pptx" | "pptm" => {
+            let (img, n) = crate::office::preview(path, edge, page)?;
+            return (n > page
+                && img.width().min(img.height()) > 0
+                && img.width().max(img.height()) <= edge)
+                .then_some((img, n));
+        }
         "ai" => {
             return media(path, 1, edge, page).or_else(|| {
                 if page == 0 {
@@ -218,7 +239,11 @@ fn decode(path: &Path, edge: u32, page: i32, ev: i32) -> Option<Frame> {
             })
         }
         _ if page != 0 => return None,
-        "mp4" | "mov" | "m4v" | "avi" | "mkv" => return media(path, 2, edge, 0),
+        "mp4" | "mov" | "m4v" | "avi" | "mkv" | "webm" | "wmv" | "flv" | "ts" | "m2ts" | "mpg"
+        | "mpeg" | "3gp" | "vob" | "mxf" => {
+            return media(path, 2, edge, 0)
+                .or_else(|| crate::video::preview(path, edge).map(|p| (p, 1)))
+        }
         "svg" if size <= 8 << 20 => return media(path, 3, edge, 0),
         "exr" | "hdr" => floating(path, edge, ev, ext == "exr"),
         "psd" if edge > 512 => raster().or_else(embed),
@@ -331,7 +356,7 @@ unsafe extern "C" fn quick_decode(
         ) || size <= 8 << 20
             && matches!(
                 ext.as_str(),
-                "png" | "jpg" | "jpeg" | "bmp" | "webp" | "ico" | "tga" | "gif"
+                "png" | "jpg" | "jpeg" | "bmp" | "webp" | "ico" | "tga" | "gif" | "apng" | "qoi"
             )
         {
             decode(&path, edge as u32, page, ev)

@@ -1,16 +1,22 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod animation;
 mod asset;
+mod camera;
 mod compare;
 mod embedded;
+mod formats;
 mod integration;
 mod large;
 mod loader;
+mod office;
 mod platform;
 mod preview;
 mod settings;
 mod shell;
+mod textures;
 mod tiles;
+mod video;
 mod wic;
 use compare::{Comparison, Mode};
 use std::{
@@ -38,7 +44,8 @@ const APP_NAME: &str = "Image I Lite";
 const APP_USER_MODEL_ID: &str = "Redyans.ImageILite";
 const IMAGE_EXTENSIONS: &[&str] = &[
     ".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".ico", ".tif", ".tiff", ".tga", ".hdr",
-    ".dds", ".psd",
+    ".dds", ".psd", ".jxl", ".jxr", ".apng", ".qoi", ".ktx", ".ktx2", ".pvr", ".astc", ".cr2",
+    ".cr3", ".nef", ".arw", ".dng", ".raf",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -150,6 +157,7 @@ impl Slot {
 
 struct ImageApp {
     loader: Loader,
+    playback: animation::Player,
     max_side: usize,
     next_id: u64,
     scan: Option<u64>,
@@ -202,6 +210,7 @@ impl ImageApp {
         ui::configure_style(ctx, light_theme);
         let mut app = Self {
             loader: Loader::new(ctx),
+            playback: animation::Player::default(),
             max_side: ctx.input(|i| i.max_texture_side),
             next_id: 0,
             scan: None,
@@ -293,6 +302,7 @@ impl ImageApp {
     }
 
     fn reset_slots(&mut self, count: usize) {
+        self.playback.stop();
         assert!((1..=MAX_COMPARE).contains(&count));
         if let Some(id) = self.scan.take() {
             self.loader.cancel(id);
@@ -318,6 +328,7 @@ impl ImageApp {
     }
 
     fn request(&mut self, index: usize) {
+        self.playback.stop();
         let Some(path) = self.slots[index].path.clone() else {
             return;
         };
@@ -633,13 +644,21 @@ impl ImageApp {
                     break;
                 }
                 Event::Image(id, result) => {
+                    let single = !self.comparing();
                     let Some(slot) = self.slots.iter_mut().find(|s| s.request == Some(id)) else {
                         continue;
                     };
                     self.previous = None;
                     slot.request = None;
                     match result {
-                        Ok(p) => slot.upload(ctx, id, p),
+                        Ok(p) => {
+                            if single && p.source.is_none() {
+                                if let Some(path) = slot.path.as_deref() {
+                                    self.playback.start(ctx, path, slot.channel);
+                                }
+                            }
+                            slot.upload(ctx, id, p)
+                        }
                         Err(e) => {
                             slot.error = Some(e);
                             slot.image = None;
@@ -650,6 +669,28 @@ impl ImageApp {
                     break;
                 }
                 _ => {}
+            }
+        }
+    }
+
+    fn play_frame(&mut self, ctx: &Context) {
+        if self.comparing() {
+            self.playback.stop();
+            return;
+        }
+        if let Some(frame) = self.playback.poll(ctx) {
+            let slot = &mut self.slots[0];
+            if slot.dimensions != frame.dimensions
+                || slot.request.is_some()
+                || slot.source.is_some()
+            {
+                self.playback.stop();
+                return;
+            }
+            if let Some(texture) = &mut slot.image {
+                texture.set(frame.colors, TextureOptions::LINEAR);
+                slot.pixels = Some(frame.pixels);
+                slot.transparent = frame.transparent;
             }
         }
     }

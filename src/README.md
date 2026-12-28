@@ -17,6 +17,11 @@
 | Explorer 缩略图 | [shell.rs](shell.rs) 的 `configure`、`attach`、`detach` 和 [provider.cpp](../shell/provider.cpp) | 当前用户注册、恢复、按格式跳过第三方处理器。原生 DLL 只做参数检查、转发和位图转换 |
 | 空格预览服务 | [quick.cpp](../quick/quick.cpp) 的 `keyboard`、`focusedView`、`Pipeline`、`Preview` | [integration.rs](integration.rs) 管理启停、冲突检测和结果回传，[设置页](ui/integration.rs) 独立控制两项功能 |
 | 预览解码与进程间通信 | [preview.rs](preview.rs) 的 `dispatch`、`quick_decode`、`decode` 和 [channel.h](../shell/channel.h) | [media.cpp](platform/media.cpp) 提供 WinRT PDF、视频、D2D SVG、系统缓存和隔离解码接口 |
+| JXL、JXR、QOI 和 RAW | [formats.rs](formats.rs)、[wic.rs](wic.rs)、[camera.rs](camera.rs) | QOI 走 image，JXL 先尝试 WIC。RAW 首选内嵌 JPEG，保留方向，无法读取时回退 WIC |
+| 游戏贴图 | [textures.rs](textures.rs)、[格式映射](textures/formats.rs)、[容器头](textures/headers.rs) | 核对采样块、首面、mip、方向和边界。原始尺寸请求使用 edge 0 |
+| 动画 | [animation.rs](animation.rs)、[quick.cpp](../quick/quick.cpp) | 主窗口复用纹理，快速预览保留当前帧与一帧待显示位图。比较模式不播放 |
+| Office | [office.rs](office.rs)、[维护说明](office/README.md) | XML 与复合文件只读解析，使用 GDI 绘制内容页。分页和缩放在快速预览端处理 |
+| 视频封面 | [video.rs](video.rs)、[原生解码](video/keyframe.cpp)、[MPEG](video/mpeg.rs) | 仅在系统取帧失败时调用。禁止在播放器启动时预先载入媒体组件 |
 | 设计稿与工程预览 | [embedded.rs](embedded.rs)、[max.rs](embedded/max.rs)、[scene.rs](embedded/scene.rs) | 内嵌图、同名配图、受限读取和格式测试，禁止执行场景脚本或加载外部引用 |
 | 开机启动 | [platform/startup.rs](platform/startup.rs) 的 `status`、`set_enabled` | `ui.rs` 的 `startup_menu` 处理开关和路径修复。`ImageApp::new` 检查旧路径 |
 | 主题和配置 | [settings.rs](settings.rs) 的 `ThemeMode`、`Store`、`write_atomic` | `Store` 优先保存 EXE 旁的 JSON，失败时回退 LOCALAPPDATA；`render` 轮询系统颜色并刷新样式和透明网格 |
@@ -47,6 +52,13 @@
 3. 每个宿主进程提供两个工作槽，争用最多等待 1.8 秒。匿名映射只携带受限路径、页码、曝光、尺寸和 RGBA，句柄白名单限制子进程继承。仅从已校验的本地尺寸复制，拒绝无效几何数据。解码进程由 Job 管理，缩略图与快速预览分别使用 512 和 2560 的长边上限。改协议时同步更新版本、两端参数、构建依赖和 [探针](../shell/probe.cpp)。
 4. 键盘回调只过滤按键和焦点并投递消息。活动的文件视图由 `IShellWindows` 和 `IFolderView2` 定位，选择、缓存图、较高清图各用一个只保留最新请求的队列。选择跟随通过窗口事件和一次性延时合并，空闲时无需扫描目录。取消后核对请求编号，禁止上一张图覆盖新图。系统缓存用 `SIIGBF_INCACHEONLY`，避免递归触发处理器。
 5. 扩展格式需同步检查 `preview::GROUPS`、`decode`、`quick_decode`、`quick.cpp::previewable`、设置和测试。仅预览格式不加入主窗口的 `IMAGE_EXTENSIONS`。保留对网络盘、占位文件、链接、尺寸和读取预算的检查。视频静帧优先由 Media Foundation 的 Source Reader 提取，失败时回退 WinRT。只在点击后加载 MFPlay。
+
+## 动画、文档和视频验证
+
+- 主窗口在最终静帧到达后启动动画。单个后台线程只保留最新任务，通道收到反馈才继续准备下一帧。关闭会话要解除等待并取消旧任务。暂停、最小化或进入对比时不得持续推进帧。不要一次收集全部帧。
+- 快速预览高分辨率线程拥有 Rust 解码流。传路径开启，传空路径指针推进，边长为 0 清除。静帧才进入普通位图缓存。一次性定时器与解码完成消息共同决定切帧，换文件后必须先核对请求编号。返回 RGBA 缓冲区只通过 `quick_free` 释放一次。
+- [测试样本](../tests/fixtures) 为自行生成的无声纯色图像和短片。用 `cargo test --locked --offline` 检查帧顺序、暂停、连续切换、JXL、纹理采样、RAW 方向、Office 分页和视频关键帧。原生测试另用项目 README 中的 MSVC 命令。更新原生解码逻辑后，重新检查实际 EXE 的 `--preview` 路径和 COM 探针，区分封面与播放。
+- 扩展格式直接依赖的许可文件汇总在 [format-licenses.txt](../assets/format-licenses.txt)，随应用编译。更改依赖时核对版本及许可。
 
 ## 容易引入回归的地方
 

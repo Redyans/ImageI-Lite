@@ -1,6 +1,6 @@
 # Image I Lite
 
-当前版本 **0.4.0**，面向 Windows 10/11 x64 的中文离线看图工具，支持文件夹翻图、横向缩略图栏、最多 9 张图片对比、大图分块预览、像素取色、可选的资源管理器缩略图与空格预览。旋转、翻转和通道切换只改变预览，不会写回原图。
+当前版本 **0.5.0**，面向 Windows 10/11 x64 的中文离线看图工具，支持文件夹翻图、横向缩略图栏、最多 9 张图片对比、大图分块预览、像素取色、可选的资源管理器缩略图与空格预览。旋转、翻转和通道切换只改变预览，不会写回原图。
 
 GitHub 仓库：[Redyans/ImageI-Lite](https://github.com/Redyans/ImageI-Lite)。版本说明和发布附件以 GitHub Releases 为准，仓库保持私有。
 
@@ -16,7 +16,7 @@ GitHub 仓库：[Redyans/ImageI-Lite](https://github.com/Redyans/ImageI-Lite)。
 | --- | --- |
 | 文件 | 打开图片 Ctrl+O、打开文件夹 Ctrl+Shift+O、快速预览文件 |
 | 编辑 | 复制路径、左右旋转、水平或垂直翻转、重置 |
-| 视图 | 单图时用方向键 ← / → 翻图，勾选或关闭「缩略图栏」，0 适应窗口，F 按实际像素显示，I 切换像素取色 |
+| 视图 | 单图时用方向键 ← / → 翻图，空格暂停或继续动图，勾选或关闭「缩略图栏」，0 适应窗口，F 按实际像素显示，I 切换像素取色 |
 | 对比 | Ctrl+K 选择多图、新建 2–9 个空画布、添加图片、关闭选中图片、布局和同步开关 |
 | 设置 | 资源缩略图、空格预览、开机启动开关、注册当前用户的看图应用、打开 Windows 默认应用设置 |
 | 帮助 | 查看鼠标操作和快捷键、打开“关于”信息 |
@@ -25,7 +25,8 @@ GitHub 仓库：[Redyans/ImageI-Lite](https://github.com/Redyans/ImageI-Lite)。
 - 工具栏宽度小于 738 逻辑像素时会收起取色和对比按钮，仍可用「视图」「对比」菜单或快捷键。
 - 在图片内按住左键或中键平移，滚轮以指针为中心缩放，最大 6400%。在图片外的背景、标题栏空白处或状态栏按住左键拖动窗口。拖动以按下位置判定。透明像素所属的图片矩形也算图片区域。
 - 单图翻页只扫描当前目录这一层，按文件名排序，忽略 ASCII 大小写，首尾循环。文件名中的数字按文本排序。
-- 当前支持 PNG、JPEG、WebP、GIF、BMP、ICO、TIFF、TGA、HDR、DDS、PSD。动图只看静态帧，DDS 预览首面首层，PSD 读取合成图，部分压缩格式和位深不支持。图像转换为 8 位 RGBA 预览。
+- 主画布支持 PNG、JPEG、WebP、GIF、BMP、ICO、TIFF、TGA、HDR、DDS、PSD，以及 JXL、JXR、APNG、QOI、KTX、KTX2、PVR、ASTC 和六种相机 RAW 的预览。DDS 预览首面首层，PSD 读取合成图，转换为 8 位 RGBA。可在「设置」中重新注册应用，再到 Windows 选择默认打开方式。
+- 单图自动播放 GIF、APNG（含扩展名为 PNG 的动图）、动态 WebP。空格或「视图」菜单暂停、继续。切换文件时只保留最新播放请求。对比和文件夹缩略图使用静帧。动图输入上限 96 MiB、画布上限 8,388,608 像素、单边上限 16,384 像素。超限或无法播放时尝试静态预览。
 
 ### 横向缩略图栏
 
@@ -41,7 +42,7 @@ GitHub 仓库：[Redyans/ImageI-Lite](https://github.com/Redyans/ImageI-Lite)。
 
 ### 在文件夹中显示封面
 
-1. 将 EXE 放在固定的本地目录中。进入「设置 → 资源缩略图…」，点击「推荐格式」或单独选择扩展名，点击「应用所选格式」。推荐项包括设计与贴图、三维工程和 PDF。已注册且检测为可用的处理器会被保留。再次进入可检查实际由本工具接管的格式。
+1. 将 EXE 放在固定的本地目录中。进入「设置 → 资源缩略图…」，点击「推荐格式」或单独选择扩展名，点击「应用所选格式」。推荐项包括设计与贴图、三维工程、游戏纹理、相机 RAW 和办公文档。常用图片和视频可按需单选或全选。已注册且检测为可用的处理器会被保留。再次进入可检查实际由本工具接管的格式。
 2. 在资源管理器选择中图标或更大的图标视图。若仍显示图标，检查文件夹选项中是否勾选了「始终显示图标，从不显示缩略图」，然后刷新或重新打开文件夹。Windows 可能保留旧缓存，换了配图也可能暂时显示旧封面。
 3. 需要撤销时点击「关闭并恢复原处理器」。只恢复仍指向本工具的绑定，不改变文件默认打开方式，也不会删除素材。「清空选择」只取消界面勾选。
 4. EXE 移动后要重新应用。删除或回退程序前，先关闭缩略图扩展、退出托盘服务并关闭对应开机启动。若 Windows 仍占用 DLL，可注销再登录后再次点击恢复。
@@ -57,7 +58,8 @@ GitHub 仓库：[Redyans/ImageI-Lite](https://github.com/Redyans/ImageI-Lite)。
 | 方向键或改变单选项 | 开启跟随后，预览随选中文件切换 |
 | Enter | 用 Windows 默认应用打开当前文件 |
 | 滚轮、拖动、双击 | 缩放、移动图像、复位。标题栏可移动窗口 |
-| PDF 滚轮、Ctrl + 滚轮 | 翻页、缩放 |
+| PDF、Office 文档滚轮、Ctrl + 滚轮 | 翻预览页、缩放。Office 分页可能与原件不同 |
+| 点击动图画面 | 暂停或继续。快速预览窗口按空格会关闭窗口 |
 | HDR / EXR 的加减键 | 调整预览曝光，范围为 −8 到 +8 EV |
 | 点击视频画面或底栏 | 按需播放或暂停，取帧不会自动播放 |
 
@@ -66,13 +68,20 @@ GitHub 仓库：[Redyans/ImageI-Lite](https://github.com/Redyans/ImageI-Lite)。
 | 资源 | 预览方式 |
 | --- | --- |
 | JPG、JPEG、PNG、WebP、BMP、GIF、TIF、TIFF、ICO、HEIC、HEIF、AVIF | 静态缩略图。部分格式需要 Windows 已安装相应的编解码器 |
+| GIF、APNG、动态 WebP | 单图和快速预览自动播放，资源管理器仅显示静帧 |
+| JXL、JXR、QOI | JXR 使用系统 WIC，JXL 优先 WIC，失败时尝试内置首帧解码。内置 JXL 限 64 MiB 输入、约 3355 万像素和 196 MiB 解码器分配预算，不支持 CMYK。QOI 直接解码 |
+| KTX、KTX2、PVR、ASTC | 优先选择合适 mip 级别，取首面或首层。常见原始格式、BC、ETC、EAC、ASTC、PVRTC1，KTX2 支持 zlib 和 Zstd。暂不解码 Basis Universal、PVRTC2、体积纹理和 KTX1 数组。整图限 3355 万像素，PVRTC 限 419 万像素 |
+| CR2、CR3、NEF、ARW、DNG、RAF | 优先读取相机内嵌 JPEG 与方向，失败时尝试已安装的 Windows RAW 解码器。画布尺寸、取色和对比以实际读出的预览为准，不提供传感器数据显影 |
+| Word、Excel、PowerPoint | DOC、DOCX、DOCM、XLS、XLSX、XLSM、PPT、PPTX、PPTM。优先使用 OOXML 保存的缩略图。快速预览显示正文、表格或幻灯片文字，滚轮翻页。简化排版，不还原插图、图表、动画或精确打印布局。不会启动 Office、执行宏、计算公式或访问外部链接。最多 256 个预览页，单成员限 16 MiB，总解压限 48 MiB。详见 [Office 预览](src/office/README.md) |
 | TGA、DDS、PSD、PSB、HDR、EXR | 贴图采样、PSD 合成图或内嵌图、PSB 内嵌图。HDR 做曝光映射，EXR 读取首个可用的非深度 RGBA 图层 |
 | PDF、AI、EPS、SVG | PDF 默认取首页，支持逐页查看。AI 优先使用兼容 PDF 的内容。AI、EPS 可读取内嵌预览。SVG 用系统 Direct2D 绘制静态内容 |
 | 3ds Max、Maya | MAX 读取 OLE 摘要中保存的预览。MA / MB 查找特定元数据及同目录的 `.mayaSwatches` |
 | BLEND、FBX、GLB、VRM、OBJ | BLEND 支持未压缩或 gzip 文件中的预览块。FBX / GLB / VRM 查找明确标识的预览。OBJ 依赖配图 |
-| MP4、MOV、M4V、AVI、MKV | 使用系统媒体组件取帧和播放，实际可用性取决于容器、编码、Windows 版本和系统组件 |
+| MP4、MOV、M4V、AVI、MKV、WebM、WMV、FLV、TS、M2TS、MPG、MPEG、3GP、VOB、MXF | 先用 Windows Media Foundation 和 WinRT 尝试取帧。播放由系统 MFPlay 提供，容器、编码和系统组件都会影响兼容性。播放失败可按 Enter 调用默认应用 |
 
-三维工程显示保存时的预览，不启动建模软件、不执行场景脚本、不重新渲染模型。没有可用内嵌图时，可把配图放在工程旁。例如 `角色.max` 对应 `角色.max.png`、`角色.preview.jpg` 或 `角色.png`。同名配图读取总预算 8 MiB，避免放入过大的图片。部分工程没有预览或使用不兼容的封装，例如 Zstandard 压缩的 BLEND。此时可能只有系统图标或「未找到可用预览」提示。工程、视频和 PDF 预览入口独立于主画布支持的图片类型。
+当系统无法取帧时，程序在前 8 MiB 内尝试读取 FLV、TS、M2TS、MXF 的 H.264 关键帧，或 MXF 的 JPEG 和部分 MPEG-2 帧。MPG、MPEG、VOB 支持部分 MPEG-1/2 独立帧。内置 MPEG-2 仅支持不超过 720×576 的 4:2:0 帧图像。后备处理只生成封面，不提供视频播放或音频解码。
+
+三维工程显示保存时的预览，不启动建模软件、不执行场景脚本、不重新渲染模型。没有可用内嵌图时，可把配图放在工程旁。例如 `角色.max` 对应 `角色.max.png`、`角色.preview.jpg` 或 `角色.png`。同名配图读取总预算 8 MiB，避免放入过大的图片。部分工程没有预览或使用不兼容的封装，例如 Zstandard 压缩的 BLEND。此时可能只有系统图标或「未找到可用预览」提示。工程、视频、Office 和 PDF 预览入口独立于主画布支持的图片类型。
 
 仅处理本地文件，跳过网络盘、云端占位文件和标有重解析点的源文件。加密文档、缺少系统编解码器或超出时间及内存预算的文件可能无法显示。系统缩略图缓存由 Windows 管理。空格预览缓存仅在内存中保存，最多 6 项、32 MiB，关闭预览时清理，当前画面和临时缓冲另计。窗口只跟踪最新选择，不主动解码整个文件夹。
 
@@ -126,7 +135,7 @@ GitHub 仓库：[Redyans/ImageI-Lite](https://github.com/Redyans/ImageI-Lite)。
 | 日志和缓存 | 当前不写诊断日志。图片、预读队列和图块保存在进程内存中，退出释放 |
 | 开机启动 | 「设置 → 开机启动」默认关闭。启用后在 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 写入名为 `ImageILite` 的值，内容为 `"EXE 完整路径" --autostart`。登录后打开普通窗口。移动 EXE 后可在「设置」中修复路径或关闭 |
 | 空格预览服务 | `--quick-listen` 启动独立托盘服务。可选开机启动在同一 Run 键写入 `ImageILite.QuickPreview`。移动 EXE 后请退出旧服务，修复启动项并从新版重新启动 |
-| 资源缩略图 | 启用时释放 `%LOCALAPPDATA%\ImageILite\Shell\0.4.0\ImageIThumb.dll`。注册位于 `HKCU\Software\Classes\CLSID\{D41B48D2-A0F9-4C32-8204-CB8C345E32FA}` 和各扩展名的 ShellEx 下，原值保存在 `HKCU\Software\ImageILite\ThumbnailBackup` |
+| 资源缩略图 | 启用时释放 `%LOCALAPPDATA%\ImageILite\Shell\0.5.0\ImageIThumb.dll`。注册位于 `HKCU\Software\Classes\CLSID\{D41B48D2-A0F9-4C32-8204-CB8C345E32FA}` 和各扩展名的 ShellEx 下，原值保存在 `HKCU\Software\ImageILite\ThumbnailBackup` |
 | 默认看图程序 | 「设置 → 设为默认看图应用…」或 `--register` 将应用注册到当前用户并打开 Windows 设置。具体格式由用户在系统中确认。移动 EXE 后需重新注册 |
 | 撤销文件关联注册 | `--unregister` 清理本工具的打开方式注册，缩略图及两项开机启动分别在菜单关闭。两个注册命令都会修改当前用户设置，不用于日常启动测试 |
 | 应用身份与单实例 | Windows AppUserModelID 为 `Redyans.ImageILite`。同一 Windows 会话只允许一个主进程。第二次启动会提示，暂不向已运行窗口转发待打开图片 |
@@ -145,6 +154,9 @@ GitHub 仓库：[Redyans/ImageI-Lite](https://github.com/Redyans/ImageI-Lite)。
 | 图像解码 | image 0.25.10、image_dds 0.7.2、psd 0.3.5、tiff 0.11.3 |
 | 文件选择与 Windows 接口 | rfd 0.15.4、winreg 0.55.0、windows-sys 0.61.2 |
 | 快速预览与原生构建 | exr 1.74.0、base64 0.22.1、flate2 1.1.11、cc 1.15.0 |
+| 纹理、JXL | texture2ddecoder 0.1.2、ruzstd 0.8.3、jxl-oxide 0.12.6 |
+| 文档读取 | quick-xml 0.37.5、zip 2.4.2、cfb 0.10.0 |
+| MPEG 关键帧 | mpeg2 0.1.0、plmpeg 0.1.0。扩展格式组件许可已内嵌到「帮助 → 关于」 |
 | 主题配置 | serde 1.0.230、serde_json 1.0.157 |
 
 在 PowerShell 中逐步执行，任一步失败先处理报错。以下检查不会更新 `dist`。测试会在临时目录创建样图，开机启动测试使用隔离的注册表子键，不写实际启动项。
@@ -186,11 +198,37 @@ $exe.Length
 
 | 版本 | 发布文件 | 字节数 | 验证 | 签名 |
 | --- | --- | ---: | --- | --- |
+| 0.5.0 | 单文件 `ImageI-Lite.exe` | 11,912,192 | 109 项测试及原生测试通过，Cargo.lock 已锁定 | 未签名 |
 | 0.4.0 | 单文件 `ImageI-Lite.exe` | 9,120,768 | 71 项测试及原生测试通过，Cargo.lock 已锁定 | 未签名 |
 | 0.3.1 | 单文件 `ImageI-Lite.exe` | 8,066,048 | 52 项测试通过，Cargo.lock 已锁定 | 未签名 |
 | 0.3.0 | 单文件 `ImageI-Lite.exe` | 8,064,512 | 50 项测试通过，Cargo.lock 已锁定 | 未签名 |
 | 0.2.0 | GitHub Release 附件 `ImageI-Lite.exe` | 7,931,904 | 39 项测试通过，Cargo.lock 已锁定 | 未签名 |
 | 0.1.0 | 旧版历史记录 | 7,694,848 | Cargo.lock 已锁定 | 未签名 |
+
+### 0.5.0
+
+2026-12-28 构建，Windows 10/11 x64，单 EXE 便携版。可用「文件 → 快速预览文件…」直接试用，无需开启系统集成。
+
+**新增功能**
+
+- Word、Excel、PowerPoint 支持资源缩略图和快速内容预览，兼容 DOC、XLS、PPT 及常见 OOXML 和宏文档。滚轮翻页，Ctrl + 滚轮缩放。无需安装 Office，不执行宏或外部链接。预览采用简化排版，不还原插图、图表、动画和打印布局。
+- 主窗口和快速预览支持 JXL、JXR、APNG、QOI、KTX、KTX2、PVR、ASTC 和 CR2、CR3、NEF、ARW、DNG、RAF 预览。相机优先取内嵌 JPEG，必要时调用 Windows RAW 解码器，不做 RAW 显影。暂不支持 Basis Universal、PVRTC2、体积纹理和 KTX1 数组。
+- GIF、APNG、动态 WebP 自动播放。主窗口用空格，快速预览点击画面暂停或继续。多图对比和文件夹缩略图保持静态。动图超过 96 MiB、8,388,608 像素或单边 16,384 像素时尝试静帧。
+- 新增 WebM、WMV、FLV、TS、M2TS、MPG、MPEG、3GP、VOB、MXF 封面预览入口。优先使用 Windows 媒体组件。系统取帧失败时，对部分视频在前 8 MiB 内读取关键帧，兼容部分 H.264、JPEG 和 MPEG-1/2 编码。轻量后备路径只提供封面。播放仍依赖 Windows 的容器和编解码器支持。
+
+**性能和兼容性**
+
+- 动图按帧解码，预备一帧，复用主窗口纹理，暂停后无需持续刷新。连续切换优先保留最后一个请求。修复小图生成缩略图时不必要的放大。游戏纹理优先选合适的 mip，按需读取采样块。文档限制解压、文本和页数。
+- 沿用现有配置和独立开关。升级时退出旧版与旧托盘服务，替换 EXE 后按需重新应用缩略图、预览服务和默认看图注册。现有可用处理器会被保留。仅启用资源缩略图时才释放 157,696 字节的桥接 DLL。若正在使用 QuickLook，建议只启用一个空格服务。
+- 应用和文件版本均为 0.5.0，Windows 图标可提取。单文件 `ImageI-Lite.exe` 为 11,912,192 字节，约 11.36 MiB。Cargo.lock 已锁定，静态 MSVC CRT，未签名。SHA-256 为 `F104ACC2DDE4DA36F204D5F54BC14EAF734B8245F447DFFBD539A2EBF7079691`。
+
+**验证记录**
+
+- Windows 11 专业版 x64、i9-10900，离线构建、格式和编译检查、109 项自动测试、MSVC 原生交互测试通过。覆盖动图帧序、快速切换、分块与异常输入、配置恢复、隔离注册、单实例互斥量、主题和模拟 DPI 布局。发布目录与中文空格目录副本的 EXE 哈希一致。
+- 隔离桌面启动独立预览，实测 GIF、APNG、WebP 由红帧切换到蓝帧、暂停并继续，DOCX、XLSX、PPTX 翻页后页面内容变化，JXL、JXR、QOI 目标像素和 PDF 翻页正确。12 组启动检查均正常退出。中文空格副本的主窗口出现耗时 516 毫秒。发布目录首次测试耗时 8.64 秒，其中创建进程占 4.59 秒，复测两次分别为 875 和 1187 毫秒。复测主进程工作集 134–135 MiB，各观察 2.5 秒，未测出 CPU 时间增加。首次耗时波动原因未定位，未清系统缓存。
+- 隔离 COM 测试使用 512 像素请求，六种相机格式和四种纹理使用合成结构样本。44 组单独启动测试中，XLSX 和动态 WebP 各出现一次取图失败，单独复测各三轮、每轮五次均通过，最初失败原因未确定。另对 29 个本地混合样本循环发起 100 次串行请求，全部成功，总耗时 4.13 秒。首个请求 402 毫秒，余下 99 次中位数 7.43 毫秒，P95 为 127.92 毫秒，最高 860.94 毫秒。该测试只计缩略图处理器，不包括资源管理器刷新。
+- 十种新增视频样本均能生成封面。无声测试片中 WebM、WMV、TS、M2TS、3GP 收到系统播放开始和结束事件。FLV、MPG、MPEG、VOB、MXF 在本机只能查看封面。视频实际播放画面和音频未验证。
+- 未在用户桌面启用监听、修改默认应用或注册扩展。实际资源管理器显示、实体空格键、真实相机原片与商业工程、多屏拖放、真实 DPI 与三种主题完整目视检查、系统登录启动、只读目录、冷启动、物理断网、超大实拍视频及重负载下退出仍未实测。
 
 ### 0.4.0
 

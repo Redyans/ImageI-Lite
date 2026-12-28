@@ -476,6 +476,19 @@ impl ImageApp {
                                 }
                             });
                             ui.separator();
+                            if self.playback.active()
+                                && item(
+                                    ui,
+                                    if self.playback.paused() {
+                                        "继续播放动图"
+                                    } else {
+                                        "暂停动图"
+                                    },
+                                    "空格",
+                                )
+                            {
+                                self.playback.toggle();
+                            }
                             let mut thumbnails = self.settings.thumbnail_strip;
                             if ui
                                 .checkbox(&mut thumbnails, "缩略图栏")
@@ -678,7 +691,7 @@ impl ImageApp {
                         SettingsPage::Viewer => {
                             ui.heading("图片预览");
                             ui.label(
-                                "支持 PNG、JPEG、WebP、GIF、BMP、ICO、TIFF、TGA、HDR、DDS 和 PSD。",
+                                "支持常用图片、JXL、JXR、QOI、KTX、KTX2、PVR、ASTC、相机 RAW 预览。单图播放 GIF、APNG、动态 WebP，空格暂停或继续。",
                             );
                             ui.label("对比画布最多 9 个。图片、预读和高清块使用有上限的内存缓存。");
                             ui.label("预览变换只作用于显示，不会写入或覆盖原图。");
@@ -711,6 +724,17 @@ impl ImageApp {
                 ui.separator();
                 ui.label("Windows 离线图片预览与多图对比工具");
                 ui.label("便携运行 · 无广告 · 不联网");
+                ui.collapsing("扩展格式组件许可", |ui| {
+                    ui.set_max_width((ctx.content_rect().width() - 110.).clamp(240., 440.));
+                    egui::ScrollArea::vertical()
+                        .max_height(155.)
+                        .show(ui, |ui| {
+                            ui.add(
+                                egui::Label::new(include_str!("../assets/format-licenses.txt"))
+                                    .wrap(),
+                            );
+                        });
+                });
             });
         self.about_open = open;
     }
@@ -835,6 +859,23 @@ impl ImageApp {
             }
             return;
         }
+        if !self.comparing()
+            && pressed(Key::Space)
+            && !ctx.input(|i| {
+                i.events.iter().any(|e| {
+                    matches!(
+                        e,
+                        egui::Event::Key {
+                            key: Key::Space,
+                            repeat: true,
+                            ..
+                        }
+                    )
+                })
+            })
+        {
+            self.playback.toggle();
+        }
         if pressed(Key::I) {
             self.picker = !self.picker;
             self.pending_sample = None;
@@ -932,6 +973,7 @@ impl ImageApp {
         self.poll(ctx);
         self.panel.poll(ctx, &mut self.notice);
         self.keys(ctx);
+        self.play_frame(ctx);
         self.title(ctx);
         self.toolbar(ctx);
         egui::CentralPanel::default()

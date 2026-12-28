@@ -1,6 +1,6 @@
 [package]
 name = "imagei_lite"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2021"
 authors = ["Redyans"]
 description = "Offline Windows image viewer with multi-image comparison"
@@ -8,7 +8,7 @@ description = "Offline Windows image viewer with multi-image comparison"
 [dependencies]
 eframe = { version = "0.33", default-features = false, features = ["default_fonts", "glow"] }
 egui = "0.33"
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "bmp", "ico", "tiff", "webp", "tga", "hdr"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "bmp", "ico", "tiff", "webp", "tga", "hdr", "qoi"] }
 image_dds = { version = "0.7", default-features = false, features = ["ddsfile", "image"] }
 psd = "0.3"
 rfd = "0.15"
@@ -21,6 +21,15 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Securit
 exr = { version = "=1.74.0", default-features = false }
 base64 = "0.22"
 flate2 = "1"
+
+texture2ddecoder = "=0.1.2"
+ruzstd = { version = "0.8", default-features = false, features = ["std"] }
+quick-xml = "0.37.5"
+zip = { version = "=2.4.2", default-features = false, features = ["deflate-flate2", "flate2"] }
+cfb = "0.10.0"
+jxl-oxide = { version = "0.12.6", default-features = false }
+mpeg2 = { version = "=0.1.0", features = ["alloc"] }
+plmpeg = "=0.1.0"
 
 [build-dependencies]
 cc = "1"

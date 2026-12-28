@@ -143,6 +143,18 @@ pub fn open(
     )))
 }
 
+pub(crate) fn image(path: &Path, cancel: &AtomicBool) -> Result<Option<RgbaImage>, String> {
+    check(cancel)?;
+    let Some(decoder) = Decoder::open(path)? else {
+        return Ok(None);
+    };
+    let (w, h) = decoder.size;
+    if w == 0 || h == 0 || u64::from(w) * u64::from(h) > 67_108_864 {
+        return Err("图像过大，无法整图解码".into());
+    }
+    rgba(&decoder.frame, [0, 0, w, h], cancel).map(Some)
+}
+
 pub fn thumbnail(
     path: &Path,
     max_side: usize,

@@ -24,6 +24,7 @@
 #include <thread>
 
 extern "C" int quick_decode(const wchar_t*, int, int, int, int, unsigned char**, int*, int*, int*);
+extern "C" int quick_animation(const wchar_t*, int, unsigned char**, int*, int*);
 extern "C" void quick_cancel_decode();
 extern "C" void quick_free(unsigned char*, int, int);
 
@@ -37,7 +38,7 @@ constexpr int follow = 1, blur = 2, light = 4, cached = 8, systemTheme = 16;
 enum : UINT {
     keyEvent = WM_APP + 21, selectionReady, imageReady, trayEvent, stopEvent, videoEvent
 };
-constexpr UINT_PTR selectionTimer = 94;
+constexpr UINT_PTR selectionTimer = 94, frameTimer = 95;
 constexpr size_t maxBytes = 32 * 1024 * 1024;
 constexpr int maxSide = 2560;
 
@@ -245,14 +246,32 @@ bool localFile(const wstring& path, WIN32_FILE_ATTRIBUTE_DATA& attrs) {
         !(attrs.dwFileAttributes & skip);
 }
 
+bool isMovie(PCWSTR ext) {
+    for (auto type : {L".mp4",L".mov",L".m4v",L".avi",L".mkv",L".webm",L".wmv",L".flv",
+                      L".ts",L".m2ts",L".mpg",L".mpeg",L".3gp",L".vob",L".mxf"})
+        if (!_wcsicmp(ext, type)) return true;
+    return false;
+}
+bool isOffice(PCWSTR ext) {
+    for (auto type : {L".doc",L".docx",L".docm",L".xls",L".xlsx",L".xlsm",L".ppt",L".pptx",L".pptm"})
+        if (!_wcsicmp(ext, type)) return true;
+    return false;
+}
+bool canAnimate(PCWSTR ext) {
+    return !_wcsicmp(ext, L".gif") || !_wcsicmp(ext, L".png") ||
+           !_wcsicmp(ext, L".apng") || !_wcsicmp(ext, L".webp");
+}
 bool previewable(const wstring& path) {
     auto dot = path.rfind(L'.');
     if (dot == wstring::npos || dot + 7 < path.size()) return false;
     const auto* ext = path.c_str() + dot;
-    for (auto allowed : {L".png",L".jpg",L".jpeg",L".jfif",L".jpe",L".webp",L".gif",L".bmp",
+    if (isOffice(ext) || isMovie(ext) || canAnimate(ext)) return true;
+    for (auto allowed : {L".jpg",L".jpeg",L".jfif",L".jpe",L".bmp",
+            L".jxl",L".jxr",L".qoi",L".ktx",L".ktx2",L".pvr",L".astc",
+            L".cr2",L".cr3",L".nef",L".arw",L".dng",L".raf",
             L".ico",L".tif",L".tiff",L".tga",L".hdr",L".exr",L".dds",L".psd",L".psb",L".pdf",
             L".max",L".ma",L".mb",L".blend",L".fbx",L".obj",L".glb",L".vrm",L".eps",L".ai",L".svg",
-            L".mp4",L".mov",L".m4v",L".avi",L".mkv",L".heic",L".heif",L".avif"})
+            L".heic",L".heif",L".avif"})
         if (!_wcsicmp(ext, allowed)) return true;
     return false;
 }
@@ -261,11 +280,11 @@ struct Request {
     unsigned id{};
     wstring path;
     int side{}, page{}, exposure{};
-    bool cacheOnly{};
+    bool cacheOnly{}, nextFrame{};
 };
 struct Bitmap {
     HBITMAP handle{};
-    int width{}, height{}, pages{1};
+    int width{}, height{}, pages{1}, delay{};
     size_t bytes() const { return size_t(width) * height * 4; }
     ~Bitmap() { if (handle) DeleteObject(handle); }
 };
@@ -282,8 +301,15 @@ struct Pixels {
 Image decode(const Request& job) {
     Pixels pixels;
     int pages{1};
-    if (!quick_decode(job.path.c_str(), job.side, job.page, job.exposure, job.cacheOnly,
-                       &pixels.data, &pixels.width, &pixels.height, &pages) || !pixels.data ||
+    int delay{};
+    const auto dot = job.path.rfind(L'.');
+    if (!job.cacheOnly && dot != wstring::npos && canAnimate(job.path.c_str() + dot)) {
+        delay = quick_animation(job.nextFrame ? nullptr : job.path.c_str(), job.side,
+                                &pixels.data, &pixels.width, &pixels.height);
+    }
+    if (!delay && (job.nextFrame || !quick_decode(job.path.c_str(), job.side, job.page,
+            job.exposure, job.cacheOnly, &pixels.data, &pixels.width, &pixels.height, &pages))) return {};
+    if (!pixels.data ||
         pixels.width < 1 || pixels.height < 1 || pixels.width > maxSide || pixels.height > maxSide)
         return {};
     auto result = std::make_shared<Bitmap>();
@@ -295,6 +321,7 @@ Image decode(const Request& job) {
     header.biPlanes = 1;
     header.biBitCount = 32;
     result->pages = std::max(1, pages);
+    result->delay = delay;
     void* buffer{};
     result->handle = CreateDIBSection(nullptr, &info, DIB_RGB_COLORS, &buffer, nullptr, 0);
     if (!result->handle || !buffer) return {};
@@ -361,17 +388,21 @@ class Pipeline {
         size_t used{};
         Request job;
         while (mailbox.take(job)) {
+            if (&mailbox == &high && !job.nextFrame) quick_animation(nullptr, 0, nullptr, nullptr, nullptr);
             if (job.path.empty()) { cache.clear(); used = 0; continue; }
             if (job.id != imageId) continue;
             WIN32_FILE_ATTRIBUTE_DATA attrs{};
             Image image;
-            if (localFile(job.path, attrs) && job.id == imageId) {
+            if (job.nextFrame) {
+                // A stream already owns the file. Do not query or cache it per frame.
+                image = decode(job);
+            } else if (localFile(job.path, attrs) && job.id == imageId) {
                 auto found = std::find_if(cache.begin(), cache.end(),
                     [&](auto& item) { return item.matches(job, attrs); });
                 if (found != cache.end()) image = found->image;
                 else {
                     image = decode(job);
-                    if (image && !job.cacheOnly && job.id == imageId) {
+                    if (image && !image->delay && !job.cacheOnly && job.id == imageId) {
                         while (!cache.empty() && (cache.size() >= 6 || used + image->bytes() > maxBytes)) {
                             used -= cache.front().image->bytes();
                             cache.pop_front();
@@ -416,6 +447,11 @@ public:
         }
         if (!full.joinable()) full = std::thread([this] { decodeLoop(high); });
         high.put(std::move(query));
+    }
+    void advance(Request request) {
+        if (!current(request)) return;
+        request.nextFrame = true;
+        high.put(std::move(request));
     }
     bool current(const Selection& s) const { return s.id == selectionId; }
     bool current(const Request& q) const { return q.id == imageId; }
@@ -603,7 +639,9 @@ public:
     Pipeline pipeline;
     Video video;
     BackBuffer buffer;
-    Image image;
+    Image image, pending;
+    Request animation;
+    bool paused{}, due{}, office{};
     wstring path;
     int page{}, pages{1}, exposure{}, residual{};
     bool loading{}, full{}, pdf{}, movie{}, hdr{}, requesting{}, dragging{}, dragMoved{};
@@ -649,7 +687,34 @@ public:
         dragging = draggingWindow = dragMoved = overClose = false;
         if (GetCapture() == window) ReleaseCapture();
     }
+    void stopAnimation() {
+        KillTimer(window, frameTimer);
+        pending.reset();
+        animation = {};
+        paused = due = false;
+    }
+    void armFrame() {
+        due = false;
+        SetTimer(window, frameTimer, image->delay, nullptr);
+        pipeline.advance(animation);
+    }
+    void frameDue() {
+        KillTimer(window, frameTimer);
+        if (!animation.id || paused) return;
+        due = true;
+        if (!pending) return;
+        image = std::move(pending);
+        armFrame();
+        repaint();
+    }
+    void toggleFrame() {
+        paused = !paused;
+        if (paused) KillTimer(window, frameTimer);
+        else frameDue();
+        repaint();
+    }
     void hide() {
+        stopAnimation();
         KillTimer(window, selectionTimer);
         previewActive = useExposure = false;
         if (foreground) UnhookWinEvent(foreground);
@@ -677,6 +742,7 @@ public:
                      w * 3 / 4, h * 3 / 4, SWP_NOZORDER | SWP_NOACTIVATE);
     }
     void reload(bool keep) {
+        stopAnimation();
         if (!keep) image.reset();
         loading = true;
         full = false;
@@ -696,9 +762,9 @@ public:
         path = std::move(file);
         page = exposure = residual = 0; pages = 1;
         const auto* ext = path.c_str() + path.rfind(L'.');
-        pdf = !_wcsicmp(ext, L".pdf") || !_wcsicmp(ext, L".ai");
-        movie = !_wcsicmp(ext, L".mov") || !_wcsicmp(ext, L".mp4") || !_wcsicmp(ext, L".m4v") ||
-                !_wcsicmp(ext, L".mkv") || !_wcsicmp(ext, L".avi");
+        office = isOffice(ext);
+        pdf = office || !_wcsicmp(ext, L".pdf") || !_wcsicmp(ext, L".ai");
+        movie = isMovie(ext);
         hdr = !_wcsicmp(ext, L".hdr") || !_wcsicmp(ext, L".exr");
         useExposure = hdr;
         if (!IsWindowVisible(window)) {
@@ -758,13 +824,25 @@ public:
         show(result.path);
     }
     void loaded(Result& result) {
-        if (!pipeline.current(result.request) || full) return;
+        if (!pipeline.current(result.request)) return;
+        if (result.request.nextFrame) {
+            if (!animation.id) return;
+            if (!result.image) { stopAnimation(); repaint(); return; }
+            pending = std::move(result.image);
+            if (due && !paused) frameDue();
+            return;
+        }
+        if (full) return;
         if (!result.request.cacheOnly) {
             loading = false;
             full = bool(result.image);
             if (full) pages = result.image->pages;
         }
         if (result.image) image = std::move(result.image);
+        if (full && image->delay) {
+            animation = result.request;
+            armFrame();
+        }
         repaint();
     }
     void key(DWORD vk, HWND frame) {
@@ -871,6 +949,7 @@ public:
         if (!dragging) return;
         dragging = false;
         ReleaseCapture();
+        if (!dragMoved && animation.id) toggleFrame();
         if (!dragMoved && movie) {
             video.toggle(window, canvas(), path);
             repaint();
@@ -923,15 +1002,18 @@ public:
         text(dc, closeBox(), L"×", overClose ? theme.error : theme.ink, DT_CENTER);
         if (image) drawPhoto(dc, area);
         else if (!video.player) text(dc, area, loading ? L"正在加载预览…" :
-                (movie ? L"点击画面尝试播放" : L"未找到可用预览，按 Enter 用默认应用打开"),
+                (movie ? L"未取得视频封面，点击画面尝试播放" :
+                 office ? L"无法读取文档内容，请检查文件是否加密或损坏" :
+                 L"未找到可用预览，按 Enter 用默认应用打开"),
                 theme.muted, DT_CENTER);
         bottom.left += px(14);
         bottom.right -= px(14);
         auto help = bottom;
         wstring message;
-        if (pdf) message = L"第 " + std::to_wstring(page + 1) + L" / " + std::to_wstring(pages) +
+        if (animation.id) message = paused ? L"已暂停    点击继续播放" : L"动图播放中    点击暂停";
+        else if (pdf) message = wstring(office ? L"内容预览    第 " : L"第 ") + std::to_wstring(page + 1) + L" / " + std::to_wstring(pages) +
                            L" 页    滚轮翻页    Ctrl + 滚轮缩放";
-        else if (movie) message = video.failed ? L"播放失败，请按 Enter 用默认应用打开" :
+        else if (movie) message = video.failed ? L"Windows 无法播放此视频，按 Enter 用默认应用打开" :
                             (video.player && !video.paused ? L"点击暂停" : L"点击播放");
         else if (hdr) message = L"曝光 " + std::to_wstring(exposure) + L" EV    + / − 调节曝光";
         else message = L"滚轮缩放    拖动平移    双击复位";
@@ -969,6 +1051,7 @@ LRESULT CALLBACK procedure(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
             if (!app->service && !(l & (1u << 30)) && bareKey()) app->key(static_cast<DWORD>(w), nullptr);
             return 0;
         case WM_TIMER:
+            if (w == frameTimer) app->frameDue();
             if (w == selectionTimer) {
                 KillTimer(hwnd, selectionTimer);
                 if (app->owner && previewActive) app->select(app->owner);

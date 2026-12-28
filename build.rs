@@ -20,10 +20,14 @@ fn main() {
     println!("cargo:rerun-if-changed=shell/channel.h");
     quick_build::build();
     shell_build::build();
+    println!("cargo:rerun-if-changed=src/video/keyframe.cpp");
+    println!("cargo:rerun-if-changed=src/office/draw.cpp");
     println!("cargo:rerun-if-changed=src/platform/media.cpp");
     cc::Build::new()
         .cpp(true)
         .file("src/platform/media.cpp")
+        .file("src/office/draw.cpp")
+        .file("src/video/keyframe.cpp")
         .flag("/std:c++20")
         .flag("/EHsc")
         .flag("/utf-8")

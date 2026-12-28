@@ -442,10 +442,13 @@ fn cached(
     } else {
         None
     };
-    let skip_large = dims.is_some_and(|(w, h)| {
-        w.max(h) as usize <= side && u64::from(w) * u64::from(h) < 16_000_000
-    });
-    let skip_small = dims.is_some_and(|(w, h)| u64::from(w) * u64::from(h) < 4_000_000);
+    let dedicated = crate::formats::dedicated(&format);
+    let skip_large = dedicated
+        || dims.is_some_and(|(w, h)| {
+            w.max(h) as usize <= side && u64::from(w) * u64::from(h) < 16_000_000
+        });
+    let skip_small =
+        dedicated || dims.is_some_and(|(w, h)| u64::from(w) * u64::from(h) < 4_000_000);
     if j.cancelled() {
         return Err("已取消".into());
     }
@@ -546,6 +549,14 @@ pub(crate) fn thumbnail_image(
     max_side: usize,
     cancel: &AtomicBool,
 ) -> Result<RgbaImage, String> {
+    let ext = path
+        .extension()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_ascii_lowercase();
+    if crate::formats::dedicated(&ext) {
+        return crate::formats::decode(path, &ext, max_side.clamp(1, 4096) as u32, cancel);
+    }
     if let Some(image) = crate::large::thumbnail(path, max_side, cancel)? {
         return Ok(image);
     }
@@ -558,7 +569,14 @@ pub(crate) fn thumbnail_image(
         file: File::open(path).map_err(error_text)?,
         cancel,
     };
-    let format = image::ImageFormat::from_path(path).map_err(error_text)?;
+    let format = if path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("apng"))
+    {
+        image::ImageFormat::Png
+    } else {
+        image::ImageFormat::from_path(path).map_err(error_text)?
+    };
     let mut reader = ImageReader::with_format(std::io::BufReader::new(input), format);
     let mut limits = image::Limits::default();
     limits.max_alloc = Some(THUMBNAIL_DECODE_BYTES);
@@ -569,13 +587,14 @@ pub(crate) fn thumbnail_image(
     }
     limits.reserve(decoder.total_bytes()).map_err(error_text)?;
     decoder.set_limits(limits).map_err(error_text)?;
-    let image = DynamicImage::from_decoder(decoder)
-        .map_err(error_text)?
-        .thumbnail(
-            max_side.clamp(1, 4096) as u32,
-            max_side.clamp(1, 4096) as u32,
-        )
-        .into_rgba8();
+    let image = DynamicImage::from_decoder(decoder).map_err(error_text)?;
+    let limit = max_side.clamp(1, 4096) as u32;
+    let image = if image.width().max(image.height()) > limit {
+        image.thumbnail(limit, limit)
+    } else {
+        image
+    }
+    .into_rgba8();
     if cancel.load(Ordering::Relaxed) {
         return Err("已取消".into());
     }
@@ -628,6 +647,12 @@ fn decode_image(path: &Path, max_side: usize, cancel: &AtomicBool) -> Result<Rgb
         .extension()
         .and_then(|e| e.to_str())
         .unwrap_or_default();
+    let lower = extension.to_ascii_lowercase();
+    if crate::formats::dedicated(&lower) {
+        let pixels = crate::formats::decode(path, &lower, 0, cancel)?;
+        check_size(pixels.dimensions(), max_side)?;
+        return Ok(pixels);
+    }
     if extension.eq_ignore_ascii_case("dds") {
         return decode_dds(File::open(path).map_err(error_text)?, max_side);
     }
@@ -638,7 +663,14 @@ fn decode_image(path: &Path, max_side: usize, cancel: &AtomicBool) -> Result<Rgb
         file: File::open(path).map_err(error_text)?,
         cancel,
     };
-    let format = image::ImageFormat::from_path(path).map_err(error_text)?;
+    let format = if path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("apng"))
+    {
+        image::ImageFormat::Png
+    } else {
+        image::ImageFormat::from_path(path).map_err(error_text)?
+    };
     let mut reader = ImageReader::with_format(std::io::BufReader::new(input), format);
     let mut limits = image::Limits::default();
     limits.max_alloc = Some(MAX_DECODE_BYTES);
@@ -752,7 +784,7 @@ fn decode_psd_composite(bytes: &[u8], width: u32, height: u32) -> Result<RgbaIma
     RgbaImage::from_raw(width, height, psd.rgba()).ok_or_else(|| "PSD 合成图尺寸不匹配".into())
 }
 
-fn prepare(
+pub(crate) fn prepare(
     rgba: &Arc<RgbaImage>,
     mode: ChannelMode,
     cancelled: &AtomicBool,

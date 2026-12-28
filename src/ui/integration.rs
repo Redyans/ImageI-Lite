@@ -66,14 +66,13 @@ impl ImageApp {
         ui.horizontal_wrapped(|ui| {
             if ui
                 .button("推荐格式")
-                .on_hover_text("选择贴图、设计文件、三维工程和 PDF")
+                .on_hover_text("选择设计与贴图、三维工程、游戏纹理、相机 RAW 和办公文档")
                 .clicked()
             {
-                panel.selected = preview::GROUPS[..2]
+                panel.selected = preview::GROUPS[..5]
                     .iter()
                     .flat_map(|(_, ext)| ext.iter().map(|e| e.to_string()))
                     .collect();
-                panel.selected.push("pdf".into());
             }
             if ui.button("全选").clicked() {
                 panel.selected = preview::GROUPS
@@ -143,6 +142,7 @@ impl ImageApp {
         ui.label(
             "在资源管理器或桌面选中文件，按空格预览。再按空格或 Esc 关闭，Enter 用默认应用打开。",
         );
+        ui.label(RichText::new("文档滚轮翻页，Ctrl + 滚轮缩放。点击动图或视频可暂停和继续。视频兼容性取决于系统解码器。").color(palette().muted));
         ui.add_space(4.);
         let mut opts = self.settings.quick;
         ui.checkbox(&mut opts.follow, "跟随文件选择和方向键");

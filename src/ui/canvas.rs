@@ -1030,6 +1030,12 @@ impl ImageApp {
                 "预览   ·   "
             } else if s.source.is_some() {
                 "分块   ·   "
+            } else if self.playback.active() {
+                if self.playback.paused() {
+                    "空格继续   ·   "
+                } else {
+                    "空格暂停   ·   "
+                }
             } else {
                 ""
             };
