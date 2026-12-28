@@ -14,6 +14,10 @@
 | 翻图、预读、取消、整图解码 | [main.rs](main.rs) 的 `navigate`、`neighbors`、`poll` 和 [loader.rs](loader.rs) 的 `Queue`、`worker`、`cached` | 调整预读数量时同时检查 `neighbors` 的顺序和 `Loader::prefetch` 的条数限制 |
 | 横向缩略图栏 | [ui/canvas.rs](ui/canvas.rs) 的 `workspace_regions`、`thumbnail_indices`、`thumbnail_requests` 和 `thumbnail_strip` | [main.rs](main.rs) 的 `sync_thumbnail_requests`、`clear_thumbnails`、`select_file` 管理请求和纹理。[loader.rs](loader.rs) 的 `cached_thumbnail` 和 `ThumbnailCache` 管理解码与像素缓存 |
 | 超大图片和高清块 | [large.rs](large.rs) 的 `open`、`preview`、`Source::region` 和 [tiles.rs](tiles.rs) 的 `Tiles` | BMP、TIFF 在 `large.rs`，PSD、TGA、DDS 在 [asset.rs](asset.rs)，系统解码在 [wic.rs](wic.rs) |
+| Explorer 缩略图 | [shell.rs](shell.rs) 的 `configure`、`attach`、`detach` 和 [provider.cpp](../shell/provider.cpp) | 当前用户注册、恢复、按格式跳过第三方处理器。原生 DLL 只做参数检查、转发和位图转换 |
+| 空格预览服务 | [quick.cpp](../quick/quick.cpp) 的 `keyboard`、`focusedView`、`Pipeline`、`Preview` | [integration.rs](integration.rs) 管理启停、冲突检测和结果回传，[设置页](ui/integration.rs) 独立控制两项功能 |
+| 预览解码与进程间通信 | [preview.rs](preview.rs) 的 `dispatch`、`quick_decode`、`decode` 和 [channel.h](../shell/channel.h) | [media.cpp](platform/media.cpp) 提供 WinRT PDF、视频、D2D SVG、系统缓存和隔离解码接口 |
+| 设计稿与工程预览 | [embedded.rs](embedded.rs)、[max.rs](embedded/max.rs)、[scene.rs](embedded/scene.rs) | 内嵌图、同名配图、受限读取和格式测试，禁止执行场景脚本或加载外部引用 |
 | 开机启动 | [platform/startup.rs](platform/startup.rs) 的 `status`、`set_enabled` | `ui.rs` 的 `startup_menu` 处理开关和路径修复。`ImageApp::new` 检查旧路径 |
 | 主题和配置 | [settings.rs](settings.rs) 的 `ThemeMode`、`Store`、`write_atomic` | `Store` 优先保存 EXE 旁的 JSON，失败时回退 LOCALAPPDATA；`render` 轮询系统颜色并刷新样式和透明网格 |
 | 单实例和应用身份 | [platform/instance.rs](platform/instance.rs) 的命名 Mutex | `main.rs` 设置 Windows AppUserModelID 并持有句柄到窗口退出 |
@@ -36,13 +40,21 @@
 - `thumbnail_window` 保存上次请求的索引序列，避免每帧重排。原图抢占同路径缩略图时要同步删除 `thumbnail_requests` 中的编号并清空窗口索引，下一次布局会按需补发。`hide_thumbnails` 在移出时取消任务、重置预览中心并保留缓存。切换目录、明确关闭开关或进入对比时调用 `clear_thumbnails` 额外释放纹理。失败记录只留在当前窗口内。
 - 两个工作线程最多一个处理预读或缩略图。优先复用命中的原图或概览，未命中时走 `large::thumbnail`，最后走 64 MiB 受限回退。长边固定 128，改变尺寸策略时相应修改缓存键。解码缓存按路径、修改时间、长度匹配，上限 16 MiB / 256 项。界面纹理上限 8 MiB / 128 项。内存预算不含解码器临时缓冲和驱动开销。
 
+## 资源管理器和空格预览
+
+1. `preview::dispatch` 在主程序单实例检查之前分派参数。普通主窗口、托盘服务、独立文件预览和按需解码进程各有生命周期。`--quick-listen` 持有独立互斥量，键盘监听和托盘图标都可用后才发布就绪标记。主窗口关闭后服务可继续工作。
+2. `shell/build.rs` 单独构建静态 CRT 的 x64 COM DLL，`include_bytes!` 将其编进 EXE。只有用户点击应用才在本地用户目录释放。文件初始化模式需要 `DisableProcessIsolation`，桥接层可能随 Explorer 加载，禁止在 DLL 内解析源文件或执行重型计算。移动路径后重新应用，卸载只恢复仍指向本工具的键。
+3. 每个宿主进程提供两个工作槽，争用最多等待 1.8 秒。匿名映射只携带受限路径、页码、曝光、尺寸和 RGBA，句柄白名单限制子进程继承。仅从已校验的本地尺寸复制，拒绝无效几何数据。解码进程由 Job 管理，缩略图与快速预览分别使用 512 和 2560 的长边上限。改协议时同步更新版本、两端参数、构建依赖和 [探针](../shell/probe.cpp)。
+4. 键盘回调只过滤按键和焦点并投递消息。活动的文件视图由 `IShellWindows` 和 `IFolderView2` 定位，选择、缓存图、较高清图各用一个只保留最新请求的队列。选择跟随通过窗口事件和一次性延时合并，空闲时无需扫描目录。取消后核对请求编号，禁止上一张图覆盖新图。系统缓存用 `SIIGBF_INCACHEONLY`，避免递归触发处理器。
+5. 扩展格式需同步检查 `preview::GROUPS`、`decode`、`quick_decode`、`quick.cpp::previewable`、设置和测试。仅预览格式不加入主窗口的 `IMAGE_EXTENSIONS`。保留对网络盘、占位文件、链接、尺寸和读取预算的检查。视频静帧优先由 Media Foundation 的 Source Reader 提取，失败时回退 WinRT。只在点击后加载 MFPlay。
+
 ## 容易引入回归的地方
 
 - **画布边界**　区分格子外框 `frame`、可绘制区域 `canvas` 和图片矩形。指针按下时确定拖动目标，移动到其他格仍保持原目标。分割线优先接收自己的拖动。缩放后仍要按画布裁剪。
 - **像素准确性**　适应模式按相对比例缩放，100% 模式按物理像素显示。检查旋转、镜像及不同 DPI 下的坐标反算。取色读取原始 RGBA，显示用的通道转换、透明棋盘格和差异着色不能污染取样。
 - **差异缓存**　A/B 内容、通道、配对或增益变化时检查 `clear_difference`。差异图以 A 为基准，B 按画幅重采样。不同分辨率可能带来边缘差异。概览和原图块需要分别验证。
 - **新增格式**　先验证整图解码、异常输入和样图，再扩展 `IMAGE_EXTENSIONS`。需要支持大图时补齐概览、区域读取和取消路径。在隔离环境重新注册并验证新扩展名。
-- **系统设置**　启动项和文件关联是两套入口。`--unregister` 会删除整个 `HKCU\Software\ImageILite` 子树，扩展持久设置前须检查清理范围。排查关联时要核对 Windows 中的实际结果，命令行入口会忽略注册函数返回的错误。
+- **系统设置**　主窗口与预览服务各有独立的 Run 值。文件关联的 `--unregister` 仅清理本工具的 ProgID、OpenWithProgids、RegisteredApplications 及 Capabilities，必须保留 `ThumbnailBackup`。停用缩略图要走 `shell::apply(&[])`。注册表测试只能在测试子键中执行。
 - **主题与设置**　为每种主题更新 `Palette` 和 `configure_style`，检查标题栏、工具栏、所有菜单、设置和关于窗口、状态栏、悬停与禁用状态，以及透明棋盘格。系统跟随在当前 3 秒 repaint 周期内检测变化。设置 JSON 的版本由 `SCHEMA_VERSION` 管理；读取或迁移失败时保留损坏文件并提示。
 
 ## 性能排查入口
@@ -66,6 +78,7 @@
 | 缩略图栏 | `thumbnail`、`navigating_to_running_preload` | 300 张目录、快速切换、可见范围、缓存和请求上限、收起与重启、滚轮和方向键、对比隐藏、长文件名与 DPI |
 | 加载与预读 | `loader::tests`、`prefetch`、`progressive_preview` | 取消、预算、前后各两张、预览先于原图 |
 | 大图与取色 | `large::tests`、`wic::tests`、`tiled_diff`、`gigapixel` | 跨条带读取、原图块取色、差异像素 |
+| Windows 预览 | `ui::integration::tests`、`shell::tests`、`embedded::tests`、`preview::tests` | 三主题、DPI、处理器跳过与恢复、独立 COM 探针、文件限额、合成场景、PDF 翻页和曝光。原生交互测试另见 [quick_tests.cpp](../quick/quick_tests.cpp) |
 | 系统集成 | `platform::startup::tests`、`embedded_application_icon` | 隔离键启停与路径迁移、窗口 PNG。发布 EXE 的 ICO 还要单独检查 |
 
 [tests.rs](tests.rs) 使用真实后台任务和无窗口 egui 上下文，其他单元测试分布在各模块内。`gigapixel` 用例创建逻辑大小约 3 GiB 的稀疏 BMP，文件系统不支持稀疏文件时会提前返回。该用例无法替代真实大文件的耗时和内存实测。开机启动注册表测试使用专属随机子键；不要将其改到实际 Windows `Run` 键。

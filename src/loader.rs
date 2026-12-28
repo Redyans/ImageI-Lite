@@ -541,7 +541,11 @@ fn cached_thumbnail(shared: &Shared, job: &Job) -> Result<Arc<RgbaImage>, String
     Ok(image)
 }
 
-fn thumbnail_image(path: &Path, max_side: usize, cancel: &AtomicBool) -> Result<RgbaImage, String> {
+pub(crate) fn thumbnail_image(
+    path: &Path,
+    max_side: usize,
+    cancel: &AtomicBool,
+) -> Result<RgbaImage, String> {
     if let Some(image) = crate::large::thumbnail(path, max_side, cancel)? {
         return Ok(image);
     }
@@ -567,7 +571,10 @@ fn thumbnail_image(path: &Path, max_side: usize, cancel: &AtomicBool) -> Result<
     decoder.set_limits(limits).map_err(error_text)?;
     let image = DynamicImage::from_decoder(decoder)
         .map_err(error_text)?
-        .thumbnail(max_side.clamp(1, 128) as u32, max_side.clamp(1, 128) as u32)
+        .thumbnail(
+            max_side.clamp(1, 4096) as u32,
+            max_side.clamp(1, 4096) as u32,
+        )
         .into_rgba8();
     if cancel.load(Ordering::Relaxed) {
         return Err("已取消".into());

@@ -153,7 +153,7 @@ pub fn thumbnail(
         return Ok(None);
     };
     Ok(Some(
-        decoder.overview(max_side.clamp(1, 128) as u32, cancel)?,
+        decoder.overview(max_side.clamp(1, 4096) as u32, cancel)?,
     ))
 }
 

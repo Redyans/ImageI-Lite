@@ -5,6 +5,7 @@ use egui::{
 };
 
 mod canvas;
+mod integration;
 
 // Each egui event loop owns its palette. Parallel headless renderers must
 // not change the colors of a frame being painted on another thread.
@@ -435,6 +436,10 @@ impl ImageApp {
                                 self.choose(true);
                             }
                             ui.separator();
+                            if item(ui, "快速预览文件…", "") {
+                                self.pick_preview(ctx);
+                            }
+                            ui.separator();
                             if item(ui, "退出", "Alt+F4") {
                                 ctx.send_viewport_cmd(ViewportCommand::Close);
                             }
@@ -494,6 +499,16 @@ impl ImageApp {
                             if item(ui, "设置…", "") {
                                 self.settings_page = SettingsPage::General;
                                 self.settings_open = true;
+                            }
+                            for (label, page) in [
+                                ("资源缩略图…", SettingsPage::Shell),
+                                ("空格预览…", SettingsPage::Quick),
+                            ] {
+                                if item(ui, label, "") {
+                                    self.settings_page = page;
+                                    self.settings_open = true;
+                                    self.panel.initialized = false;
+                                }
                             }
                             ui.separator();
                             self.startup_menu(ui);
@@ -604,16 +619,19 @@ impl ImageApp {
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
-            .default_size(vec2(520., 340.))
+            .default_size(vec2(574., 340.))
             .show(ctx, |ui| {
-                ui.horizontal(|ui| {
+                ui.set_width((ctx.content_rect().width() - 72.).clamp(380., 574.));
+                ui.horizontal_top(|ui| {
                     ui.vertical(|ui| {
-                        ui.set_min_width(124.);
+                        ui.set_width(104.);
                         for (page, label) in [
                             (SettingsPage::General, "通用设置"),
                             (SettingsPage::Appearance, "界面与主题"),
                             (SettingsPage::Startup, "启动与常驻"),
                             (SettingsPage::Viewer, "图片预览"),
+                            (SettingsPage::Shell, "资源缩略图"),
+                            (SettingsPage::Quick, "空格预览"),
                         ] {
                             if ui
                                 .selectable_label(self.settings_page == page, label)
@@ -625,6 +643,8 @@ impl ImageApp {
                     });
                     ui.separator();
                     ui.vertical(|ui| match self.settings_page {
+                        SettingsPage::Shell => self.explorer_page(ui, false),
+                        SettingsPage::Quick => self.explorer_page(ui, true),
                         SettingsPage::General => {
                             ui.heading("通用设置");
                             ui.label("窗口与应用身份");
@@ -667,6 +687,9 @@ impl ImageApp {
                 });
             });
         self.settings_open = open;
+        if !open {
+            self.panel.initialized = false;
+        }
         if let Some(mode) = selected_theme {
             self.set_theme(ctx, mode);
         }
@@ -795,7 +818,11 @@ impl ImageApp {
     }
 
     fn keys(&mut self, ctx: &Context) {
-        if egui::Popup::is_any_open(ctx) || ctx.wants_keyboard_input() {
+        if self.settings_open
+            || self.about_open
+            || egui::Popup::is_any_open(ctx)
+            || ctx.wants_keyboard_input()
+        {
             return;
         }
         let pressed = |key| ctx.input(|i| i.key_pressed(key));
@@ -903,6 +930,7 @@ impl ImageApp {
             self.drop_paths(paths, None);
         }
         self.poll(ctx);
+        self.panel.poll(ctx, &mut self.notice);
         self.keys(ctx);
         self.title(ctx);
         self.toolbar(ctx);

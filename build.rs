@@ -1,5 +1,10 @@
 use std::{env, fs, path::PathBuf, process::Command};
 
+#[path = "quick/build.rs"]
+mod quick_build;
+#[path = "shell/build.rs"]
+mod shell_build;
+
 fn main() {
     println!("cargo:rerun-if-changed=assets/imagei.ico");
     println!("cargo:rerun-if-env-changed=RC");
@@ -12,6 +17,31 @@ fn main() {
         Ok("msvc"),
         "Build Image I Lite with the Windows MSVC toolchain"
     );
+    println!("cargo:rerun-if-changed=shell/channel.h");
+    quick_build::build();
+    shell_build::build();
+    println!("cargo:rerun-if-changed=src/platform/media.cpp");
+    cc::Build::new()
+        .cpp(true)
+        .file("src/platform/media.cpp")
+        .flag("/std:c++20")
+        .flag("/EHsc")
+        .flag("/utf-8")
+        .flag("/bigobj")
+        .compile("imagei_media");
+    for lib in [
+        "windowsapp",
+        "windowscodecs",
+        "d2d1",
+        "d3d11",
+        "shlwapi",
+        "shcore",
+        "ole32",
+        "shell32",
+        "gdi32",
+    ] {
+        println!("cargo:rustc-link-lib={lib}");
+    }
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     let version = env::var("CARGO_PKG_VERSION").unwrap();
     let numeric = format!("{},0", version.replace('.', ","));

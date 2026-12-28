@@ -1,24 +1,24 @@
 # Image I Lite
 
-当前版本 **0.3.1**，面向 Windows 10/11 x64 的中文离线看图工具，支持文件夹翻图、横向缩略图栏、最多 9 张图片对比、大图分块预览和像素取色。旋转、翻转和通道切换只改变预览，不会写回原图。
+当前版本 **0.4.0**，面向 Windows 10/11 x64 的中文离线看图工具，支持文件夹翻图、横向缩略图栏、最多 9 张图片对比、大图分块预览、像素取色、可选的资源管理器缩略图与空格预览。旋转、翻转和通道切换只改变预览，不会写回原图。
 
 GitHub 仓库：[Redyans/ImageI-Lite](https://github.com/Redyans/ImageI-Lite)。版本说明和发布附件以 GitHub Releases 为准，仓库保持私有。
 
-**直接使用**　从 [GitHub Releases](https://github.com/Redyans/ImageI-Lite/releases/latest) 下载 `ImageI-Lite.exe` 并双击。只复制这个 EXE 即可使用，依赖 Windows 系统字体和支持 OpenGL 的显卡驱动。免安装，无广告、遥测或后台更新，无需其他 WinTool 工具、Rust、WebView2 或另装 VC 运行库。
+**直接使用**　从 [GitHub Releases](https://github.com/Redyans/ImageI-Lite/releases/latest) 下载 `ImageI-Lite.exe` 并双击。只复制这个 EXE 即可使用。启用资源管理器缩略图后会在当前用户目录释放一个桥接 DLL。主窗口依赖 Windows 系统字体和支持 OpenGL 的显卡驱动。免安装，无广告、遥测或后台更新，无需其他 WinTool 工具、Rust、WebView2 或另装 VC 运行库。
 
 **接手开发**　在 `G:\WinTool\ImageI-Lite` 迭代。本机维护先读 `G:\WinTool\AGENTS.md`，再看 [源码维护指南](src/README.md)。后者按功能列出修改位置、数据流和回归测试。[建议.md](建议.md) 保留设计备选，已实现的功能以本页和源码为准。
 
-[常用操作](#常用操作) · [多图检查](#多图检查) · [加载与内存](#加载与内存) · [命令行与系统设置](#命令行与系统设置) · [编译与测试](#编译与测试) · [发布与回退](#发布与回退)
+[常用操作](#常用操作) · [资源管理器缩略图与空格预览](#资源管理器缩略图与空格预览) · [多图检查](#多图检查) · [加载与内存](#加载与内存) · [命令行与系统设置](#命令行与系统设置) · [编译与测试](#编译与测试) · [发布与回退](#发布与回退)
 
 ## 常用操作
 
 | 位置 | 功能 |
 | --- | --- |
-| 文件 | 打开图片 Ctrl+O、打开文件夹 Ctrl+Shift+O |
+| 文件 | 打开图片 Ctrl+O、打开文件夹 Ctrl+Shift+O、快速预览文件 |
 | 编辑 | 复制路径、左右旋转、水平或垂直翻转、重置 |
 | 视图 | 单图时用方向键 ← / → 翻图，勾选或关闭「缩略图栏」，0 适应窗口，F 按实际像素显示，I 切换像素取色 |
 | 对比 | Ctrl+K 选择多图、新建 2–9 个空画布、添加图片、关闭选中图片、布局和同步开关 |
-| 设置 | 开机启动开关、注册当前用户的看图应用、打开 Windows 默认应用设置 |
+| 设置 | 资源缩略图、空格预览、开机启动开关、注册当前用户的看图应用、打开 Windows 默认应用设置 |
 | 帮助 | 查看鼠标操作和快捷键、打开“关于”信息 |
 | 快捷工具栏 | 1–6 依次切换 RGBA、RGB、R、G、B、A。进入对比后，取色右侧显示并排对比、A/B 切换、滑动分割线 |
 
@@ -34,6 +34,49 @@ GitHub 仓库：[Redyans/ImageI-Lite](https://github.com/Redyans/ImageI-Lite)。
 - 在多图目录中浏览单张图片时，鼠标移到底部状态栏或它上方的缩略图区域，缩略图栏自动浮出。移回主图或移出窗口时自动隐藏。主图的大小和位置保持不变。当前图片有蓝色边框，长文件名自动省略，悬停查看完整名称和序号。
 - 在缩略图栏上滚动鼠标滚轮可左右浏览，不改变主图或缩放。单击缩略图切换主图，按 ← / → 翻页时重新跟随当前图。目录首尾循环，能全部显示时按文件顺序排列。
 - 点击状态栏右侧的箭头，或使用「视图 → 缩略图栏」启用或关闭悬停预览。开关保存到本机配置。图片拖动中、对比模式和只有一张图片的目录均不弹出。需要在图片最下方取色时，可临时关闭此开关。
+
+## 资源管理器缩略图与空格预览
+
+两项功能都由用户主动开启。只想试用时，选「文件 → 快速预览文件…」即可，主窗口的看图、对比和底部悬停栏仍可独立使用。
+
+### 在文件夹中显示封面
+
+1. 将 EXE 放在固定的本地目录中。进入「设置 → 资源缩略图…」，点击「推荐格式」或单独选择扩展名，点击「应用所选格式」。推荐项包括设计与贴图、三维工程和 PDF。已注册且检测为可用的处理器会被保留。再次进入可检查实际由本工具接管的格式。
+2. 在资源管理器选择中图标或更大的图标视图。若仍显示图标，检查文件夹选项中是否勾选了「始终显示图标，从不显示缩略图」，然后刷新或重新打开文件夹。Windows 可能保留旧缓存，换了配图也可能暂时显示旧封面。
+3. 需要撤销时点击「关闭并恢复原处理器」。只恢复仍指向本工具的绑定，不改变文件默认打开方式，也不会删除素材。「清空选择」只取消界面勾选。
+4. EXE 移动后要重新应用。删除或回退程序前，先关闭缩略图扩展、退出托盘服务并关闭对应开机启动。若 Windows 仍占用 DLL，可注销再登录后再次点击恢复。
+
+### 在桌面和文件夹按空格
+
+进入「设置 → 空格预览…」勾选「启用空格预览服务」。服务可独立驻留托盘，右击图标可退出。另有「空格预览开机启动」开关，两个开关互不代替。正在使用 QuickLook 等占用空格的程序时，建议只启用一个。可单独关闭跟随选择、切换窗口时自动关闭和优先显示缓存缩略图。
+
+| 操作 | 效果 |
+| --- | --- |
+| 在资源管理器文件列表或桌面单选文件，按空格 | 打开临时预览。编辑文件名、地址栏或文本时不触发。主窗口的 A/B 空格操作保持原样 |
+| 空格、Esc、窗口 × | 关闭预览，托盘服务继续运行 |
+| 方向键或改变单选项 | 开启跟随后，预览随选中文件切换 |
+| Enter | 用 Windows 默认应用打开当前文件 |
+| 滚轮、拖动、双击 | 缩放、移动图像、复位。标题栏可移动窗口 |
+| PDF 滚轮、Ctrl + 滚轮 | 翻页、缩放 |
+| HDR / EXR 的加减键 | 调整预览曝光，范围为 −8 到 +8 EV |
+| 点击视频画面或底栏 | 按需播放或暂停，取帧不会自动播放 |
+
+### 格式和限制
+
+| 资源 | 预览方式 |
+| --- | --- |
+| JPG、JPEG、PNG、WebP、BMP、GIF、TIF、TIFF、ICO、HEIC、HEIF、AVIF | 静态缩略图。部分格式需要 Windows 已安装相应的编解码器 |
+| TGA、DDS、PSD、PSB、HDR、EXR | 贴图采样、PSD 合成图或内嵌图、PSB 内嵌图。HDR 做曝光映射，EXR 读取首个可用的非深度 RGBA 图层 |
+| PDF、AI、EPS、SVG | PDF 默认取首页，支持逐页查看。AI 优先使用兼容 PDF 的内容。AI、EPS 可读取内嵌预览。SVG 用系统 Direct2D 绘制静态内容 |
+| 3ds Max、Maya | MAX 读取 OLE 摘要中保存的预览。MA / MB 查找特定元数据及同目录的 `.mayaSwatches` |
+| BLEND、FBX、GLB、VRM、OBJ | BLEND 支持未压缩或 gzip 文件中的预览块。FBX / GLB / VRM 查找明确标识的预览。OBJ 依赖配图 |
+| MP4、MOV、M4V、AVI、MKV | 使用系统媒体组件取帧和播放，实际可用性取决于容器、编码、Windows 版本和系统组件 |
+
+三维工程显示保存时的预览，不启动建模软件、不执行场景脚本、不重新渲染模型。没有可用内嵌图时，可把配图放在工程旁。例如 `角色.max` 对应 `角色.max.png`、`角色.preview.jpg` 或 `角色.png`。同名配图读取总预算 8 MiB，避免放入过大的图片。部分工程没有预览或使用不兼容的封装，例如 Zstandard 压缩的 BLEND。此时可能只有系统图标或「未找到可用预览」提示。工程、视频和 PDF 预览入口独立于主画布支持的图片类型。
+
+仅处理本地文件，跳过网络盘、云端占位文件和标有重解析点的源文件。加密文档、缺少系统编解码器或超出时间及内存预算的文件可能无法显示。系统缩略图缓存由 Windows 管理。空格预览缓存仅在内存中保存，最多 6 项、32 MiB，关闭预览时清理，当前画面和临时缓冲另计。窗口只跟踪最新选择，不主动解码整个文件夹。
+
+资源管理器按需调用桥接组件，每个宿主进程最多复用两个低优先级解码进程，长边最多 512 像素，单进程内存限额 384 MiB，解码等待上限 3.5 秒，空闲 12 秒退出。复杂快速预览使用独立解码进程，长边最多 2560 像素，内存限额 512 MiB，等待上限 10 秒，空闲 20 秒退出。创建进程和等待工作槽的时间另计。常见小图和受限的工程缩略图在预览后台线程读取。首次调用会有进程和系统组件加载开销。
 
 ## 多图检查
 
@@ -67,29 +110,32 @@ GitHub 仓库：[Redyans/ImageI-Lite](https://github.com/Redyans/ImageI-Lite)。
 
 ## 命令行与系统设置
 
-在项目根目录运行下面任意一条 PowerShell 命令即可试用。单个文件、单个目录和多张图片与拖放共用同一套处理逻辑。同一会话只允许一个主进程，重复启动时提示已有窗口，暂不转发图片。
+在项目根目录运行下面任意一条 PowerShell 命令即可试用。单个文件、单个目录和多张图片与拖放共用同一套处理逻辑。主窗口在同一会话只允许一个实例，重复启动时提示已有窗口，暂不转发图片。
 
 ```powershell
 .\dist\ImageI-Lite.exe ".\assets\previews\compare.png"
 .\dist\ImageI-Lite.exe ".\assets\previews"
 .\dist\ImageI-Lite.exe ".\assets\previews\side-a.png" ".\assets\previews\side-b.png"
+.\dist\ImageI-Lite.exe --preview ".\assets\previews\side-a.png"
 ```
 
 | 项目 | 当前行为与维护位置 |
 | --- | --- |
-| 设置窗口 | 「通用设置、界面与主题、启动与常驻、图片预览」四类设置。主题可选跟随系统、深色、日间，即时生效 |
-| 界面配置 | UTF-8 JSON，包含 `schema_version`、`theme` 和 `thumbnail_strip`。优先写 EXE 同目录的 `ImageI-Lite.settings.json`，目录不可写时回退至 `%LOCALAPPDATA%\ImageILite\settings.json`。损坏文件会重命名备份并提示。复制 EXE 时可不带设置文件 |
+| 设置窗口 | 「通用设置、界面与主题、启动与常驻、图片预览、资源缩略图、空格预览」六类设置。主题可选跟随系统、深色、日间，即时生效 |
+| 界面配置 | UTF-8 JSON，包含 `schema_version`、`theme`、`thumbnail_strip` 和 `quick`（`follow`、`blur`、`cache`）。优先写 EXE 同目录的 `ImageI-Lite.settings.json`，目录不可写时回退至 `%LOCALAPPDATA%\ImageILite\settings.json`。损坏文件会重命名备份并提示。复制 EXE 时可不带设置文件 |
 | 日志和缓存 | 当前不写诊断日志。图片、预读队列和图块保存在进程内存中，退出释放 |
 | 开机启动 | 「设置 → 开机启动」默认关闭。启用后在 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 写入名为 `ImageILite` 的值，内容为 `"EXE 完整路径" --autostart`。登录后打开普通窗口。移动 EXE 后可在「设置」中修复路径或关闭 |
+| 空格预览服务 | `--quick-listen` 启动独立托盘服务。可选开机启动在同一 Run 键写入 `ImageILite.QuickPreview`。移动 EXE 后请退出旧服务，修复启动项并从新版重新启动 |
+| 资源缩略图 | 启用时释放 `%LOCALAPPDATA%\ImageILite\Shell\0.4.0\ImageIThumb.dll`。注册位于 `HKCU\Software\Classes\CLSID\{D41B48D2-A0F9-4C32-8204-CB8C345E32FA}` 和各扩展名的 ShellEx 下，原值保存在 `HKCU\Software\ImageILite\ThumbnailBackup` |
 | 默认看图程序 | 「设置 → 设为默认看图应用…」或 `--register` 将应用注册到当前用户并打开 Windows 设置。具体格式由用户在系统中确认。移动 EXE 后需重新注册 |
-| 撤销文件关联注册 | `--unregister` 清理本工具的关联注册，开机启动需在菜单单独关闭。两个注册命令都会修改当前用户设置，不用于日常启动测试 |
+| 撤销文件关联注册 | `--unregister` 清理本工具的打开方式注册，缩略图及两项开机启动分别在菜单关闭。两个注册命令都会修改当前用户设置，不用于日常启动测试 |
 | 应用身份与单实例 | Windows AppUserModelID 为 `Redyans.ImageILite`。同一 Windows 会话只允许一个主进程。第二次启动会提示，暂不向已运行窗口转发待打开图片 |
 
 文件关联使用 `HKCU\Software\Classes\ImageILite.File`、各扩展名的 `OpenWithProgids`、`HKCU\Software\ImageILite\Capabilities` 和 `HKCU\Software\RegisteredApplications` 中的 `Image I Lite` 值。多个便携副本共用这些标识，建议从固定位置的发布版注册。
 
 ## 编译与测试
 
-使用 Rust stable 的 `x86_64-pc-windows-msvc` 工具链、rustfmt、Visual Studio C++ Build Tools 和 Windows SDK。发布脚本从 `%USERPROFILE%\.cargo\bin\cargo.exe` 调用 Cargo，按默认的 `target\release` 路径取产物。构建机首次缺少依赖时，可在允许联网的环境执行 `cargo fetch --locked --target x86_64-pc-windows-msvc` 准备缓存。
+使用 Rust stable 的 `x86_64-pc-windows-msvc` 工具链、rustfmt、Visual Studio 2022 C++ Build Tools 和含 C++/WinRT 的 Windows SDK。本版使用 Rust 1.100.1、MSVC 14.44、Windows SDK 10.0.26100.0，原生模块分别启用 C++17 和 C++20。发布脚本从 `%USERPROFILE%\.cargo\bin\cargo.exe` 调用 Cargo，按默认的 `target\release` 路径取产物。构建机首次缺少依赖时，可在允许联网的环境执行 `cargo fetch --locked --target x86_64-pc-windows-msvc` 准备缓存。
 
 直接依赖由 [Cargo.toml](Cargo.toml) 声明，准确版本以 [Cargo.lock](Cargo.lock) 为准。当前锁定的版本如下。
 
@@ -98,6 +144,7 @@ GitHub 仓库：[Redyans/ImageI-Lite](https://github.com/Redyans/ImageI-Lite)。
 | 窗口与绘制 | eframe 0.33.3（Glow）、egui 0.33.3 |
 | 图像解码 | image 0.25.10、image_dds 0.7.2、psd 0.3.5、tiff 0.11.3 |
 | 文件选择与 Windows 接口 | rfd 0.15.4、winreg 0.55.0、windows-sys 0.61.2 |
+| 快速预览与原生构建 | exr 1.74.0、base64 0.22.1、flate2 1.1.11、cc 1.15.0 |
 | 主题配置 | serde 1.0.230、serde_json 1.0.157 |
 
 在 PowerShell 中逐步执行，任一步失败先处理报错。以下检查不会更新 `dist`。测试会在临时目录创建样图，开机启动测试使用隔离的注册表子键，不写实际启动项。
@@ -109,12 +156,19 @@ cargo check --locked --offline
 cargo test --locked --offline
 ```
 
+在 x64 Native Tools 命令提示符下另行验证原生交互、90 次连续切换和缓存释放。该测试不会注册真实监听或托盘图标。
+
+```bat
+cl /nologo /std:c++17 /utf-8 /EHsc /MT /O2 quick\quick_tests.cpp /Fotarget\quick_tests.obj /Fetarget\quick_tests.exe /link user32.lib shell32.lib gdi32.lib msimg32.lib ole32.lib oleaut32.lib uuid.lib advapi32.lib
+target\quick_tests.exe
+```
+
 找不到 `rc.exe` 时，检查 Windows SDK 或将环境变量 `RC` 设为资源编译器完整路径。修改图标时先运行 [生成脚本](assets/generate-icon.ps1) 更新 ICO 和 PNG。[build.rs](build.rs) 嵌入 EXE 图标和版本信息，`application_icon` 嵌入窗口 PNG，标题栏标记由 `ui.rs` 的 `brand` 单独绘制。
 
 ## 发布与回退
 
 1. 检查 [源码维护指南](src/README.md) 中与改动相关的测试。发布新版本时同步 `Cargo.toml` 的数字版本号、锁文件和文档，检查依赖变动。保留上个可用 EXE 和匹配的源码、锁文件，备份放在 `dist` 外。
-2. 检查通过且目标 EXE 未被占用时执行下列发布命令。[发布脚本](build-release.ps1) 启用静态 MSVC CRT，编译成功后将 `target\release\imagei_lite.exe` 复制为 `dist\ImageI-Lite.exe`。若旧版正在运行，保留用户窗口，改在独立的临时源码副本中构建，注明新产物路径。
+2. 检查通过且目标 EXE 未被占用时执行下列发布命令。[发布脚本](build-release.ps1) 启用静态 MSVC CRT，编译成功后将 `target\release\imagei_lite.exe` 复制为 `dist\ImageI-Lite.exe`。若旧版正在运行，保留用户窗口，使用相同的静态 CRT 参数构建，将成功产物复制到独立的 `release-staging\<版本>\ImageI-Lite.exe`，注明新产物路径。
 
 ```powershell
 .\build-release.ps1 -Offline
@@ -132,10 +186,23 @@ $exe.Length
 
 | 版本 | 发布文件 | 字节数 | 验证 | 签名 |
 | --- | --- | ---: | --- | --- |
+| 0.4.0 | 单文件 `ImageI-Lite.exe` | 9,120,768 | 71 项测试及原生测试通过，Cargo.lock 已锁定 | 未签名 |
 | 0.3.1 | 单文件 `ImageI-Lite.exe` | 8,066,048 | 52 项测试通过，Cargo.lock 已锁定 | 未签名 |
 | 0.3.0 | 单文件 `ImageI-Lite.exe` | 8,064,512 | 50 项测试通过，Cargo.lock 已锁定 | 未签名 |
 | 0.2.0 | GitHub Release 附件 `ImageI-Lite.exe` | 7,931,904 | 39 项测试通过，Cargo.lock 已锁定 | 未签名 |
 | 0.1.0 | 旧版历史记录 | 7,694,848 | Cargo.lock 已锁定 | 未签名 |
+
+### 0.4.0
+
+- 2026-12-28 构建。新增「设置 → 资源缩略图…」和「设置 → 空格预览…」，默认都关闭。仅需临时查看时可用「文件 → 快速预览文件…」。主程序和空格服务可以分别设置开机启动。若已使用 QuickLook，建议只启用一个空格预览服务。
+- 支持常用图片、设计稿、HDR / EXR、SVG、PDF、视频及部分三维工程的静态封面。PDF 支持滚轮翻页，HDR / EXR 可调曝光，视频按需播放。MAX、MA、MB 等依赖可读取的已存预览，也可配同名图片，如 `模型.max.png`。不会启动建模程序。无缩略图数据时无法显示真实场景。
+- 新增按需解码、限额缓存、快速切换取消和超时处理。资源管理器最多复用两个解码进程，预览窗口使用独立队列。视频优先通过 Media Foundation 读首帧。修复撤销默认看图应用注册时会误删其他设置的问题。资源缩略图保留默认打开方式，跳过检测到的已有处理器，支持关闭并恢复。
+- 兼容版本 1 的设置文件，新增 `quick` 偏好。单 EXE 便携发布。启用缩略图时会向当前用户目录释放 157,696 字节的桥接 DLL。建议先将 EXE 放至固定位置，移动后重新应用并核对开机路径。升级前请退出旧版。退回旧版前关闭扩展，退出预览服务并关闭其开机启动。
+- 已通过格式与编译检查、71 项离线自动测试及 MSVC 原生交互测试，包括隔离注册与恢复、90 次快速切换、合成场景、PDF 页像素、曝光及三个主题下 640×420 和 1200×800 的 100%、125%、150% 模拟布局。Windows 11 x64、i9-10900，单 EXE 暂存版和中文空格目录副本的主窗口均能启动和退出。暂存版主窗口出现耗时 1688 毫秒，工作集 150.89 MiB，采样 2.5 秒未测出 CPU 时间增加。
+- 隔离 COM 探针请求 512 像素缩略图，PNG、带配图的模拟 MA、PDF、SVG 及 MP4 各测 5 次。每组首次启动耗时 0.97–3.08 秒，随后静态文件每次 6.16–10.14 毫秒。相同无声 MP4 后续取帧由优化前的 957–1354 毫秒降至 16.56–17.95 毫秒。另测 100 个独立 MA 路径搭配同一 PNG 的副本，串行总耗时 1.99 秒，除首次外中位数 8.76 毫秒，P95 为 9.27 毫秒。这些数据未包含整个文件夹的刷新。
+- 隔离桌面从命令行单独启动预览，1920×1080 PNG 出现目标像素耗时 1250 毫秒，工作集 49.64 MiB。两页 PDF 首页 3297 毫秒，翻到第二页 62 毫秒，预览进程工作集 55.86 MiB，峰值 62.91 MiB。PNG 和 PDF 窗口显示后 2.5 秒的进程 CPU 时间增量分别为 125 和 16 毫秒。两者均通过 Esc 消息正常退出。以上含新进程创建开销，未清系统缓存，未计其他进程内存，不能用于推算托盘服务的空格响应时间。
+- 已知限制包括部分系统编解码器、加密文档、场景版本和压缩方式不兼容。视频静帧和原生播放开始、结束事件已验证，隔离桌面未捕获播放中的第二种颜色，实际画面仍待验证。未在真实桌面启用监听或注册扩展，资源管理器最终显示、实体按键、跨屏拖放、登录启动、真实商业工程、超大文件实际延迟、物理断网、只读目录和系统冷启动未实测。
+- `ImageI-Lite.exe` 为 9,120,768 字节，应用和文件版本均为 `0.4.0`，ICO 可提取，依赖由 Cargo.lock 锁定，未签名。SHA-256 为 `684419FD187C499FF4C168FCE35AD301756A7EA09753229725C0D4050E1E32DC`。
 
 ### 0.3.1
 

@@ -38,6 +38,24 @@ impl ThemeMode {
     }
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(default)]
+pub(crate) struct Quick {
+    pub(crate) follow: bool,
+    pub(crate) blur: bool,
+    pub(crate) cache: bool,
+}
+
+impl Default for Quick {
+    fn default() -> Self {
+        Self {
+            follow: true,
+            blur: true,
+            cache: true,
+        }
+    }
+}
+
 #[derive(Deserialize, Serialize)]
 struct Document {
     schema_version: u32,
@@ -45,6 +63,8 @@ struct Document {
     theme: ThemeMode,
     #[serde(default = "default_thumbnail_strip")]
     thumbnail_strip: bool,
+    #[serde(default)]
+    quick: Quick,
 }
 
 fn default_thumbnail_strip() -> bool {
@@ -54,6 +74,7 @@ fn default_thumbnail_strip() -> bool {
 pub(crate) struct Store {
     pub(crate) theme: ThemeMode,
     pub(crate) thumbnail_strip: bool,
+    pub(crate) quick: Quick,
     path: PathBuf,
     portable_path: PathBuf,
     fallback_path: Option<PathBuf>,
@@ -73,6 +94,7 @@ impl Default for Store {
         let mut store = Self {
             theme: ThemeMode::System,
             thumbnail_strip: true,
+            quick: Quick::default(),
             path: portable_path.clone(),
             portable_path,
             fallback_path,
@@ -89,6 +111,7 @@ impl Store {
         let mut store = Self {
             theme: ThemeMode::System,
             thumbnail_strip: true,
+            quick: Quick::default(),
             path: path.clone(),
             portable_path: path,
             fallback_path: None,
@@ -116,11 +139,17 @@ impl Store {
         self.persist()
     }
 
+    pub(crate) fn set_quick(&mut self, options: Quick) -> Result<(), String> {
+        let old = std::mem::replace(&mut self.quick, options);
+        self.persist().inspect_err(|_| self.quick = old)
+    }
+
     fn persist(&mut self) -> Result<(), String> {
         let document = Document {
             schema_version: SCHEMA_VERSION,
             theme: self.theme,
             thumbnail_strip: self.thumbnail_strip,
+            quick: self.quick,
         };
         let bytes = serde_json::to_vec_pretty(&document).map_err(|e| e.to_string())?;
         match write_atomic(&self.portable_path, &bytes) {
@@ -163,6 +192,7 @@ impl Store {
                 Ok(doc) if doc.schema_version == SCHEMA_VERSION => {
                     self.theme = doc.theme;
                     self.thumbnail_strip = doc.thumbnail_strip;
+                    self.quick = doc.quick;
                     self.path = path;
                     return;
                 }
@@ -262,11 +292,12 @@ mod tests {
             schema_version: SCHEMA_VERSION,
             theme: ThemeMode::Light,
             thumbnail_strip: true,
+            quick: Quick::default(),
         })
         .unwrap();
         assert_eq!(
             encoded,
-            r#"{"schema_version":1,"theme":"light","thumbnail_strip":true}"#
+            r#"{"schema_version":1,"theme":"light","thumbnail_strip":true,"quick":{"follow":true,"blur":true,"cache":true}}"#
         );
         let old =
             serde_json::from_str::<Document>(r#"{"schema_version":1,"theme":"dark"}"#).unwrap();
@@ -287,6 +318,7 @@ mod tests {
                 schema_version: SCHEMA_VERSION,
                 theme: ThemeMode::Dark,
                 thumbnail_strip: false,
+                quick: Quick::default(),
             })
             .unwrap(),
         )
@@ -298,6 +330,7 @@ mod tests {
         let mut store = Store {
             theme: ThemeMode::System,
             thumbnail_strip: true,
+            quick: Quick::default(),
             path: path.clone(),
             portable_path: path.clone(),
             fallback_path: None,
@@ -324,6 +357,7 @@ mod tests {
         let mut store = Store {
             theme: ThemeMode::System,
             thumbnail_strip: true,
+            quick: Quick::default(),
             path: path.clone(),
             portable_path: path.clone(),
             fallback_path: None,

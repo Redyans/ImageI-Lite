@@ -7,6 +7,23 @@ use winreg::{
 
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const VALUE_NAME: &str = "ImageILite";
+const QUICK: &str = "ImageILite.QuickPreview";
+
+pub(crate) fn quick_status() -> Result<State, String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    read_named(&RegKey::predef(HKEY_CURRENT_USER), RUN_KEY, &exe, QUICK).map_err(|e| e.to_string())
+}
+pub(crate) fn quick_enabled(enabled: bool) -> Result<(), String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    write_named(
+        &RegKey::predef(HKEY_CURRENT_USER),
+        RUN_KEY,
+        &exe,
+        enabled,
+        QUICK,
+    )
+    .map_err(|e| e.to_string())
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum State {
@@ -25,7 +42,11 @@ pub(crate) fn set_enabled(enabled: bool) -> Result<(), String> {
     write_at(&RegKey::predef(HKEY_CURRENT_USER), RUN_KEY, &exe, enabled).map_err(|e| e.to_string())
 }
 
+#[cfg(test)]
 fn command(exe: &Path) -> io::Result<String> {
+    startup_command(exe, VALUE_NAME)
+}
+fn startup_command(exe: &Path, name: &str) -> io::Result<String> {
     let text = exe.to_str().ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -38,22 +59,31 @@ fn command(exe: &Path) -> io::Result<String> {
             "无效的程序路径",
         ));
     }
-    let command = format!("\"{text}\" --autostart");
+    let flag = if name == QUICK {
+        "--quick-listen"
+    } else {
+        "--autostart"
+    };
+    let command = format!("\"{text}\" {flag}");
     Ok(command)
 }
 
 fn read_at(root: &RegKey, key: &str, exe: &Path) -> io::Result<State> {
+    read_named(root, key, exe, VALUE_NAME)
+}
+
+fn read_named(root: &RegKey, key: &str, exe: &Path, name: &str) -> io::Result<State> {
     let key = match root.open_subkey_with_flags(key, KEY_READ) {
         Ok(key) => key,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(State::Disabled),
         Err(e) => return Err(e),
     };
-    let value: String = match key.get_value(VALUE_NAME) {
+    let value: String = match key.get_value(name) {
         Ok(value) => value,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(State::Disabled),
         Err(e) => return Err(e),
     };
-    let expected = command(exe)?;
+    let expected = startup_command(exe, name)?;
     Ok(if value.trim().eq_ignore_ascii_case(&expected) {
         State::Enabled
     } else {
@@ -62,17 +92,21 @@ fn read_at(root: &RegKey, key: &str, exe: &Path) -> io::Result<State> {
 }
 
 fn write_at(root: &RegKey, key: &str, exe: &Path, enabled: bool) -> io::Result<()> {
+    write_named(root, key, exe, enabled, VALUE_NAME)
+}
+
+fn write_named(root: &RegKey, key: &str, exe: &Path, enabled: bool, name: &str) -> io::Result<()> {
     if enabled {
-        let command = command(exe)?;
+        let command = startup_command(exe, name)?;
         let (key, _) = root.create_subkey(key)?;
-        key.set_value(VALUE_NAME, &command)
+        key.set_value(name, &command)
     } else {
         let key = match root.open_subkey_with_flags(key, KEY_SET_VALUE) {
             Ok(key) => key,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
             Err(e) => return Err(e),
         };
-        match key.delete_value(VALUE_NAME) {
+        match key.delete_value(name) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
             result => result,
         }
@@ -114,6 +148,24 @@ mod tests {
         let key = hkcu
             .open_subkey_with_flags(&test_key, winreg::enums::KEY_ALL_ACCESS)
             .unwrap();
+        write_named(&hkcu, &test_key, exe, true, QUICK).unwrap();
+        assert_eq!(
+            read_named(&hkcu, &test_key, exe, QUICK).unwrap(),
+            State::Enabled
+        );
+        assert!(key
+            .get_value::<String, _>(QUICK)
+            .unwrap()
+            .ends_with(" --quick-listen"));
+        assert_eq!(
+            read_named(&hkcu, &test_key, moved, QUICK).unwrap(),
+            State::Stale
+        );
+        write_named(&hkcu, &test_key, exe, false, QUICK).unwrap();
+        assert_eq!(
+            read_named(&hkcu, &test_key, exe, QUICK).unwrap(),
+            State::Disabled
+        );
         key.set_value("UnrelatedTool", &"leave unchanged").unwrap();
         assert_eq!(
             key.get_value::<String, _>(VALUE_NAME).unwrap(),

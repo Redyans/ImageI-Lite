@@ -2,10 +2,14 @@
 
 mod asset;
 mod compare;
+mod embedded;
+mod integration;
 mod large;
 mod loader;
 mod platform;
+mod preview;
 mod settings;
+mod shell;
 mod tiles;
 mod wic;
 use compare::{Comparison, Mode};
@@ -87,6 +91,8 @@ enum SettingsPage {
     Appearance,
     Startup,
     Viewer,
+    Shell,
+    Quick,
 }
 
 #[derive(Default)]
@@ -170,6 +176,7 @@ struct ImageApp {
     light_theme: bool,
     settings_open: bool,
     settings_page: SettingsPage,
+    panel: integration::Panel,
     about_open: bool,
     thumbnail_center: Option<usize>,
     thumbnail_window: Vec<usize>,
@@ -221,6 +228,7 @@ impl ImageApp {
             light_theme,
             settings_open: false,
             settings_page: SettingsPage::General,
+            panel: integration::Panel::default(),
             about_open: false,
             thumbnail_center: None,
             thumbnail_window: Vec::new(),
@@ -247,6 +255,9 @@ impl ImageApp {
         match self.settings.set_theme(mode) {
             Ok(()) => {
                 self.notice = self.settings.notice.clone().unwrap_or_default();
+                if preview::running() {
+                    self.panel.submit(ctx, integration::Action::Restart);
+                }
                 let light = self.settings.is_light();
                 if light != self.light_theme {
                     self.light_theme = light;
@@ -842,7 +853,7 @@ fn register_associations() -> Result<(), String> {
 fn unregister_associations() -> Result<(), String> {
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
     let _ = hkcu.delete_subkey_all(format!("Software\\Classes\\{}", PROG_ID));
-    let _ = hkcu.delete_subkey_all("Software\\ImageILite");
+    let _ = hkcu.delete_subkey_all("Software\\ImageILite\\Capabilities");
     if let Ok(registered) =
         hkcu.open_subkey_with_flags("Software\\RegisteredApplications", winreg::enums::KEY_WRITE)
     {
@@ -916,6 +927,9 @@ fn startup_message(message: &str) {
 
 fn main() -> eframe::Result {
     let args = std::env::args_os().skip(1).collect::<Vec<_>>();
+    if preview::dispatch(&args) {
+        return Ok(());
+    }
     if args.iter().any(|arg| arg == "--register") {
         let _ = register_associations();
         open_default_apps_settings();

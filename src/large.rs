@@ -109,7 +109,7 @@ pub fn thumbnail(
     cancel: &AtomicBool,
 ) -> Result<Option<RgbaImage>, String> {
     check(cancel)?;
-    let limit = max_side.clamp(1, 128);
+    let limit = max_side.clamp(1, 4096);
     if let Some(asset) = crate::asset::probe(path, 0, limit)? {
         return Ok(Some(asset.overview(limit, cancel)?));
     }

@@ -1,6 +1,6 @@
 [package]
 name = "imagei_lite"
-version = "0.3.1"
+version = "0.4.0"
 edition = "2021"
 authors = ["Redyans"]
 description = "Offline Windows image viewer with multi-image comparison"
@@ -16,7 +16,14 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tiff = { version = "0.11.3", default-features = false, features = ["deflate", "fax", "jpeg", "lzw"] }
 winreg = "0.55"
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Diagnostics_ToolHelp", "Win32_Storage_FileSystem", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+
+exr = { version = "=1.74.0", default-features = false }
+base64 = "0.22"
+flate2 = "1"
+
+[build-dependencies]
+cc = "1"
 
 [profile.release]
 lto = true
